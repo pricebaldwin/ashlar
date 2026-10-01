@@ -5,7 +5,7 @@
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { realExec } from './exec/index.ts'
+import { realExec, run } from './exec/index.ts'
 import { writeJson } from './files.ts'
 import { packageName } from './identity/index.ts'
 import { createLibrary } from './library/index.ts'
@@ -77,5 +77,26 @@ export async function writeVersion(
     await mkdir(dirname(join(dir, path)), { recursive: true })
     await writeFile(join(dir, path), text)
   }
+  return dir
+}
+
+// Gives a universe an upstream: a bare clone in a temp directory, as origin,
+// with main tracking it. Returns the bare repo's path.
+export async function addRemote(universe: Universe): Promise<string> {
+  const remote = join(await tempDir(), 'remote.git')
+  const git = (args: string[], cwd = universe.root) =>
+    run(realExec, 'git', args, { cwd })
+  await git(['clone', '--quiet', '--bare', universe.root, remote])
+  await git(['remote', 'add', 'origin', remote])
+  await git(['push', '--quiet', '--set-upstream', 'origin', 'main'])
+  return remote
+}
+
+// A second checkout of a remote, for pushing commits the universe lacks.
+export async function cloneRemote(remote: string): Promise<string> {
+  const dir = join(await tempDir(), 'clone')
+  await run(realExec, 'git', ['clone', '--quiet', remote, dir], {
+    cwd: dirname(dir),
+  })
   return dir
 }

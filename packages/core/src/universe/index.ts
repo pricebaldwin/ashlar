@@ -2,7 +2,8 @@
 // ashlar.universe.json (npm scope, scope-to-registry map, default env,
 // publish mode). Credentials never live here; npm reads them from the user's
 // npm config. Created or cloned by `ash setup`, then found from anywhere
-// through the user config. Spec V1-V7, P4.
+// through the user config. Commands that commit keep it in step with its git
+// upstream. Spec V1-V8, P4.
 
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -10,11 +11,18 @@ import { AshError } from '../errors.ts'
 import type { Exec } from '../exec/index.ts'
 import { exists, isRecord, readJson, writeJson } from '../files.ts'
 import {
+  aheadBehind,
   cloneRepo,
   commitPaths,
+  fastForward,
+  fetchRemote,
   type GitIdentity,
   initRepo,
+  pushUpstream,
   setRepoIdentity,
+  trackedChanges,
+  type Upstream,
+  upstreamOf,
 } from '../git/index.ts'
 import { isValidScope } from '../identity/index.ts'
 import { readUserConfig, userConfigPath } from '../user/index.ts'
@@ -185,6 +193,104 @@ export async function resolveUniverse(opts: {
     )
   }
   return loadUniverse(universe)
+}
+
+export type SyncEvent =
+  | {
+      readonly type: 'pulled'
+      readonly upstream: string
+      readonly commits: number
+    }
+  | {
+      // Local commits the upstream lacks; the next push takes them along.
+      readonly type: 'unpushed'
+      readonly upstream: string
+      readonly commits: number
+    }
+  | { readonly type: 'pushed'; readonly upstream: string }
+
+export interface SyncOptions {
+  readonly exec: Exec
+  // What the command will change, relative to the universe root. Tracked
+  // changes there (or in the universe config) would end up in its commit or
+  // block the fast-forward, so they stop it.
+  readonly paths: readonly string[]
+  readonly onEvent?: (event: SyncEvent) => void
+}
+
+export interface SyncedUniverse {
+  // Reloaded when the fast-forward brought new commits.
+  readonly universe: Universe
+  // Where to push afterwards; undefined when the universe has no upstream.
+  readonly upstream?: Upstream
+}
+
+// Spec V8. Brings the universe up to date with its upstream before a command
+// commits to it: refuses tracked changes in what the command touches,
+// fetches, fast-forwards, and refuses when local and upstream have diverged.
+// With no upstream there is nothing to sync, and the command acts locally.
+export async function syncUniverse(
+  universe: Universe,
+  opts: SyncOptions,
+): Promise<SyncedUniverse> {
+  const { root } = universe
+  const dirty = await trackedChanges(opts.exec, root, [
+    UNIVERSE_FILE,
+    ...opts.paths,
+  ])
+  if (dirty.length > 0) {
+    throw new AshError(
+      `the universe at ${root} has uncommitted changes in ${dirty.join(', ')}. Commit or discard them, then rerun.`,
+    )
+  }
+  const upstream = await upstreamOf(opts.exec, root)
+  if (!upstream) return { universe }
+  await fetchRemote(opts.exec, root, upstream.remote)
+  const { ahead, behind } = await aheadBehind(opts.exec, root)
+  if (ahead > 0 && behind > 0) {
+    throw new AshError(
+      `the universe at ${root} has diverged from ${upstream.display} (${ahead} local, ${behind} remote commits). Reconcile it with git, then rerun.`,
+    )
+  }
+  if (ahead > 0) {
+    opts.onEvent?.({
+      type: 'unpushed',
+      upstream: upstream.display,
+      commits: ahead,
+    })
+  }
+  if (behind === 0) return { universe, upstream }
+  await fastForward(opts.exec, root)
+  opts.onEvent?.({
+    type: 'pulled',
+    upstream: upstream.display,
+    commits: behind,
+  })
+  return { universe: await loadUniverse(root), upstream }
+}
+
+// Pushes what a command just committed. A failed push (someone pushed
+// first, or no network) is an AshError carrying git's reason; the caller says what that
+// leaves behind. No upstream, no push.
+export async function pushUniverse(
+  universe: Universe,
+  opts: {
+    readonly exec: Exec
+    readonly upstream?: Upstream
+    readonly onEvent?: (event: SyncEvent) => void
+  },
+): Promise<void> {
+  if (!opts.upstream) return
+  try {
+    await pushUpstream(opts.exec, universe.root, opts.upstream)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new AshError(
+      `the push to ${opts.upstream.display} failed\n${reason}`,
+      { cause: error },
+    )
+  }
+  opts.onEvent?.({ type: 'pushed', upstream: opts.upstream.display })
 }
 
 export interface CreateUniverseOptions {
