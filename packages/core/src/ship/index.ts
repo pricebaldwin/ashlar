@@ -4,10 +4,15 @@
 // changed one stops the ship as not implemented yet (no merge, no cascade).
 // Spec S1-S7, section 6 (Ship, Ship to scratch).
 
-import { join } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
+import { runIsolated } from '../build/index.ts'
 import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
 import { AshError } from '../errors.ts'
-import { exists, readJson } from '../files.ts'
+import type { Exec } from '../exec/index.ts'
+import { exists, readJson, writeJson } from '../files.ts'
+import { commitPaths, unstagePaths } from '../git/index.ts'
 import {
   type BlockRef,
   type Bump,
@@ -18,16 +23,19 @@ import {
 } from '../identity/index.ts'
 import {
   type BlockManifest,
+  copyBlockFiles,
   declaredDeps,
   findLibrary,
   type Library,
   parseBlockManifest,
   sameBlockFiles,
 } from '../library/index.ts'
+import type { PipelineEvent } from '../pipeline/index.ts'
 import type { Registry } from '../publish/index.ts'
 import type { Universe } from '../universe/index.ts'
 import {
   listWorkspaceBlocks,
+  recordBases,
   type Workspace,
   type WorkspaceBlock,
 } from '../workspace/index.ts'
@@ -210,4 +218,94 @@ async function checkPins(
       }
     }
   }
+}
+
+export type RunShipEvent =
+  | { readonly type: 'verify-start'; readonly item: PlannedBlock }
+  | PipelineEvent
+  | { readonly type: 'committed'; readonly commit: string }
+
+export interface RunShipOptions {
+  readonly workspace: Workspace
+  readonly universe: Universe
+  readonly envs: readonly Env[]
+  readonly exec: Exec
+  readonly onEvent: (event: RunShipEvent) => void
+}
+
+// Ships a plan in three phases. First, each block is snapshotted and the
+// snapshot is built and tested in isolation (spec B3, S6); any failure writes
+// nothing. Then the snapshots become version directories in one commit (S1,
+// S2); a failed commit leaves nothing behind. Last, the workspace records the
+// new bases and gets each final package.json back, so an unchanged block
+// matches its base exactly (W6).
+export async function runShip(
+  plan: ShipPlan,
+  opts: RunShipOptions,
+): Promise<{ readonly commit: string; readonly workspace: Workspace }> {
+  const { universe, exec } = opts
+  const staging = await mkdtemp(join(tmpdir(), 'ashlar-ship-'))
+  let commit: string
+  try {
+    for (const item of plan.items) {
+      const dir = join(staging, item.key)
+      await copyBlockFiles(item.source, dir)
+      await writeJson(join(dir, 'package.json'), item.manifest)
+      opts.onEvent({ type: 'verify-start', item })
+      const kind = findKind(findEnv(opts.envs, item.envId), item.kind)
+      await runIsolated([...kind.build, ...kind.test], {
+        block: {
+          library: item.library,
+          block: item.block,
+          version: item.version,
+          dir,
+          manifest: item.manifest,
+        },
+        envId: item.envId,
+        registries: universe.config.registries,
+        exec,
+        onEvent: opts.onEvent,
+      })
+    }
+
+    // New blocks only, so each <library>/<block>/ is new and is what gets
+    // committed, or removed again.
+    const blockDirs = plan.items.map((item) => dirname(item.target))
+    const paths = blockDirs.map((dir) => relative(universe.root, dir))
+    try {
+      for (const item of plan.items) {
+        await copyBlockFiles(join(staging, item.key), item.target)
+      }
+      commit = await commitPaths(
+        exec,
+        universe.root,
+        commitMessage(plan.items),
+        paths,
+      )
+    } catch (error) {
+      for (const dir of blockDirs) {
+        await rm(dir, { recursive: true, force: true })
+      }
+      await unstagePaths(exec, universe.root, paths)
+      throw error
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true })
+  }
+  opts.onEvent({ type: 'committed', commit })
+
+  for (const item of plan.items) {
+    await writeJson(join(item.source, 'package.json'), item.manifest)
+  }
+  const workspace = await recordBases(
+    opts.workspace,
+    Object.fromEntries(plan.items.map((item) => [item.key, item.version])),
+  )
+  return { commit, workspace }
+}
+
+function commitMessage(items: readonly PlannedBlock[]): string {
+  if (items.length === 1) return `Ship ${items[0]!.label}`
+  const list = items.map((item) => `- ${item.label}`).join('\n')
+  return `Ship ${items.length} blocks\n\n${list}`
 }
