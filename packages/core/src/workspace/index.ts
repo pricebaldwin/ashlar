@@ -1,6 +1,211 @@
-// A workspace: any directory set up with `ash init`. Reads and writes
-// .ashlar/workspace.json (the universe and libraries used, the base version
-// of each added block) and generates the gitignored .ashlar/harness/.
-// Spec W1-W6.
+// A workspace: any directory set up with `ash init`, where blocks are made
+// and changed as source under blocks/<library>/<block>/. Its
+// .ashlar/workspace.json records the universe's scope, as a guard, and the
+// base version of each block. It never records where the universe is: that
+// comes from the user config (V7). Spec W1-W8.
 
-export {}
+import { mkdir, readdir } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { AshError } from '../errors.ts'
+import { exists, isRecord, readJson, writeJson } from '../files.ts'
+import {
+  blockKey,
+  isExactVersion,
+  isValidName,
+  isValidScope,
+} from '../identity/index.ts'
+import { findUniverseRoot, type Universe } from '../universe/index.ts'
+
+export const WORKSPACE_DIR = '.ashlar'
+export const WORKSPACE_FILE = 'workspace.json'
+export const BLOCKS_DIR = 'blocks'
+
+export interface WorkspaceConfig {
+  readonly scope: string
+  // library.block to the universe version it came from (spec W6).
+  readonly bases: Readonly<Record<string, string>>
+}
+
+export interface Workspace {
+  readonly root: string
+  readonly config: WorkspaceConfig
+}
+
+export function workspaceFile(root: string): string {
+  return join(root, WORKSPACE_DIR, WORKSPACE_FILE)
+}
+
+export function blockDir(
+  workspace: Workspace,
+  library: string,
+  block: string,
+): string {
+  return join(workspace.root, BLOCKS_DIR, library, block)
+}
+
+const KEY = /^([a-z0-9][a-z0-9-]*)\.([a-z0-9][a-z0-9-]*)$/
+
+export function parseWorkspaceConfig(
+  raw: unknown,
+  source: string,
+): WorkspaceConfig {
+  const bad = (why: string) => new AshError(`${source}: ${why}`)
+  if (!isRecord(raw)) throw bad('expected a JSON object')
+  const { scope, bases } = raw
+  if (typeof scope !== 'string' || !isValidScope(scope)) {
+    throw bad('"scope" must be the universe\'s npm scope, like "@acme"')
+  }
+  if (!isRecord(bases)) {
+    throw bad('"bases" must map library.block to a version')
+  }
+  for (const [key, version] of Object.entries(bases)) {
+    if (!KEY.test(key)) throw bad(`"bases": "${key}" is not library.block`)
+    if (typeof version !== 'string' || !isExactVersion(version)) {
+      throw bad(`"bases": ${key} must name an exact version, like 1.0.0`)
+    }
+  }
+  return { scope, bases: bases as Record<string, string> }
+}
+
+// The nearest directory at or above `start` holding .ashlar/workspace.json.
+export async function findWorkspaceRoot(
+  start: string,
+): Promise<string | undefined> {
+  let dir = resolve(start)
+  for (;;) {
+    if (await exists(workspaceFile(dir))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) return undefined
+    dir = parent
+  }
+}
+
+export async function loadWorkspace(root: string): Promise<Workspace> {
+  const file = workspaceFile(root)
+  return { root, config: parseWorkspaceConfig(await readJson(file), file) }
+}
+
+// The workspace a command acts on: the nearest one at or above `cwd`, which
+// must belong to the universe in use (spec W2, W7).
+export async function resolveWorkspace(opts: {
+  readonly cwd: string
+  readonly universe: Universe
+}): Promise<Workspace> {
+  const root = await findWorkspaceRoot(opts.cwd)
+  if (!root) {
+    throw new AshError(
+      `not in a workspace: no ${WORKSPACE_DIR}/ in ${opts.cwd} or above. Run \`ash init\` in the directory you want to work in.`,
+    )
+  }
+  const workspace = await loadWorkspace(root)
+  checkScope(workspace, opts.universe)
+  return workspace
+}
+
+function checkScope(workspace: Workspace, universe: Universe): void {
+  if (workspace.config.scope !== universe.config.scope) {
+    throw new AshError(
+      `the workspace at ${workspace.root} belongs to ${workspace.config.scope}, but the universe in use is ${universe.config.scope} at ${universe.root}`,
+    )
+  }
+}
+
+// Makes `dir` a workspace for the universe (spec W1, W7). Rerunning it at a
+// workspace root changes nothing. Refuses inside a universe (L3), inside
+// another workspace, and next to a blocks/ that isn't a workspace's (W3).
+export async function initWorkspace(opts: {
+  readonly dir: string
+  readonly universe: Universe
+}): Promise<{ readonly workspace: Workspace; readonly created: boolean }> {
+  const dir = resolve(opts.dir)
+  const universeRoot = await findUniverseRoot(dir)
+  if (universeRoot) {
+    throw new AshError(
+      `${dir} is inside the universe at ${universeRoot}. Make a workspace outside it, and ship changes back.`,
+    )
+  }
+  const existing = await findWorkspaceRoot(dir)
+  if (existing === dir) {
+    const workspace = await loadWorkspace(dir)
+    checkScope(workspace, opts.universe)
+    return { workspace, created: false }
+  }
+  if (existing) {
+    throw new AshError(`${dir} is inside the workspace at ${existing}`)
+  }
+  if (await exists(join(dir, BLOCKS_DIR))) {
+    throw new AshError(
+      `${dir} already has a ${BLOCKS_DIR}/ directory, which is where a workspace keeps its blocks. Use another directory.`,
+    )
+  }
+  const config: WorkspaceConfig = {
+    scope: opts.universe.config.scope,
+    bases: {},
+  }
+  await mkdir(join(dir, WORKSPACE_DIR), { recursive: true })
+  await writeJson(workspaceFile(dir), config)
+  return { workspace: { root: dir, config }, created: true }
+}
+
+export interface WorkspaceBlock {
+  readonly library: string
+  readonly block: string
+  // library.block
+  readonly key: string
+  readonly dir: string
+}
+
+// Every block directory under blocks/<library>/<block>/, sorted.
+export async function listWorkspaceBlocks(
+  workspace: Workspace,
+): Promise<WorkspaceBlock[]> {
+  const root = join(workspace.root, BLOCKS_DIR)
+  if (!(await exists(root))) return []
+  const blocks: WorkspaceBlock[] = []
+  for (const library of await subdirectories(root)) {
+    for (const block of await subdirectories(join(root, library))) {
+      blocks.push({
+        library,
+        block,
+        key: blockKey(library, block),
+        dir: blockDir(workspace, library, block),
+      })
+    }
+  }
+  return blocks
+}
+
+// Records where blocks came from (spec W6), keeping every other base and
+// any keys this version of ash doesn't know.
+export async function recordBases(
+  workspace: Workspace,
+  bases: Readonly<Record<string, string>>,
+): Promise<Workspace> {
+  const file = workspaceFile(workspace.root)
+  const raw = await readJson(file)
+  const current = parseWorkspaceConfig(raw, file)
+  const merged = { ...current.bases, ...bases }
+  const sorted = Object.fromEntries(
+    Object.keys(merged)
+      .sort()
+      .map((key) => [key, merged[key]!]),
+  )
+  await writeJson(file, { ...(raw as object), bases: sorted })
+  return { root: workspace.root, config: { ...current, bases: sorted } }
+}
+
+async function subdirectories(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true })
+  const names = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+    .map((e) => e.name)
+    .sort()
+  for (const name of names) {
+    if (!isValidName(name)) {
+      throw new AshError(
+        `${join(dir, name)}: library and block directories are named with lowercase letters, digits, and dashes`,
+      )
+    }
+  }
+  return names
+}
