@@ -1,5 +1,6 @@
 {
   "name": "@ashlar/env-default",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -7,5 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ashlar/core": "workspace:*"
   }
 }

@@ -1,19 +1,32 @@
 import { buildApplication, buildRouteMap } from '@stricli/core'
 import { addCommand } from './commands/add.ts'
 import { buildBlocksCommand } from './commands/build.ts'
+import { configCommand } from './commands/config.ts'
 import { createCommand } from './commands/create.ts'
 import { graphCommand } from './commands/graph.ts'
 import { initCommand } from './commands/init.ts'
 import { installCommand } from './commands/install.ts'
+import { libraryCreateCommand } from './commands/library.ts'
 import { publishCommand } from './commands/publish.ts'
+import { setupCommand } from './commands/setup.ts'
 import { shipCommand } from './commands/ship.ts'
 import { testCommand } from './commands/test.ts'
 import { updateCommand } from './commands/update.ts'
 
 // The command surface from spec section 7. Each command lives in its own
 // module and delegates to @ashlar/core; this file only wires them together.
+// `library` is a route map, so it can grow subcommands (changing a library's
+// env, for one) without new top-level names.
+const libraryRoutes = buildRouteMap({
+  routes: { create: libraryCreateCommand },
+  docs: { brief: 'Create libraries, the slices of a universe' },
+})
+
 export const routes = buildRouteMap({
   routes: {
+    setup: setupCommand,
+    config: configCommand,
+    library: libraryRoutes,
     init: initCommand,
     create: createCommand,
     add: addCommand,
@@ -25,7 +38,7 @@ export const routes = buildRouteMap({
     graph: graphCommand,
     update: updateCommand,
   },
-  docs: { brief: 'Compose, ship, and publish blocks from git libraries.' },
+  docs: { brief: 'Compose, ship, and publish blocks from your universe.' },
 })
 
 export const app = buildApplication(routes, {

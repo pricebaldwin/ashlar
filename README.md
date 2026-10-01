@@ -3,9 +3,9 @@
 > [!WARNING]
 > Ashlar is in very early solo development and not ready for real use. Commands, flags, and the library format will change without notice, and most commands do nothing yet.
 
-Ashlar keeps small, trusted, versioned units of code in git libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph across libraries.
+Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: scaffolding. The `ash` CLI parses every planned command, and each one exits with `not implemented yet`.
+Status: first milestone. `ash setup`, `ash library create`, and `ash publish` work. Every other command parses its arguments and exits with `not implemented yet`, so for now version directories are written by hand.
 
 ## Getting started from a fresh clone
 
@@ -30,6 +30,41 @@ If `pnpm link-cli` fails with `The configured global bin directory ... is not in
 
 Without the link, `./bin/ash --help` from the repo root does the same thing. `pnpm ash --help` works too, but it runs from `packages/cli`, not your current directory, which matters for commands that act on the cwd. For the built binary, run `pnpm build`, then `node packages/cli/dist/bin.mjs --help`.
 
+## Using ash
+
+```
+ash setup
+```
+
+Setup asks whether to create a new universe or clone an existing one (on a second machine, or a teammate's), then checks that git, Node 24+, npm, and pnpm are on your PATH, that git has a name and email for commits, and that npm is logged in to your registry. It records where the universe is in `~/.config/ashlar/config.json` (or under `$XDG_CONFIG_HOME`), so every other command works from any directory. Rerun it any time: it reports what is in place and asks only about what is missing. `ash config` shows the config file's path, which universe is in use, and its scope, registries, env, and publish mode; `ash config --path` prints just the path. Every question has a flag for scripts and CI:
+
+```
+ash setup --dir ~/blocks --scope @acme --registry http://localhost:4873/
+ash setup --from git@github.com:acme/blocks.git --dir ~/blocks
+ash library create smoke
+```
+
+(`http://localhost:4873/` is where a Verdaccio on your own machine listens by default. Use your registry's URL.)
+
+Any npm-compatible registry works (npmjs.com, Verdaccio, GitHub Packages). Ashlar never handles credentials: it publishes through the npm CLI, so log in to the registry the way you would for npm (`npm login --registry <url>`, or a token in `~/.npmrc`). Without credentials for that exact URL, `ash publish` stops at the first block with `push failed` and npm's `ENEEDAUTH` or `E401`, and nothing after it is pushed. Rerunning after you fix it picks up where it stopped.
+
+A new universe is a git repo with `ashlar.universe.json` and a `_scratch/` area that is never published; `ash library create smoke` adds a `smoke/` library to it. A block version lives at `<library>/<block>/<version>/` and is published as `@<scope>/<library>.<block>`. Until `ash ship` exists, write one by hand:
+
+```
+smoke/hello/0.0.1/package.json   { "name": "@acme/smoke.hello", "version": "0.0.1", "ashlar": { "kind": "node" } }
+smoke/hello/0.0.1/src/index.ts   export const hello = (name: string): string => `Hello, ${name}`
+```
+
+Then, from any directory:
+
+```
+ash publish --dry-run   # lists what the registry is missing, builds nothing
+ash publish             # builds each missing version in a temp copy and pushes it
+ash publish smoke       # only the smoke library
+```
+
+Each build installs only the block's declared dependencies plus the env's pinned TypeScript, using `pnpm`, so `pnpm` must be on your PATH. No lifecycle script runs, and a block's `package.json` may not declare `scripts` at all. A block whose dependencies are other blocks in the universe pins them exactly (`"@acme/smoke.hello": "0.0.1"`), and publish pushes them first.
+
 ## Commands
 
 | Command           | What it does                             |
@@ -48,5 +83,5 @@ Without the link, `./bin/ash --help` from the repo root does the same thing. `pn
 | Path                   | What it is                                                                                             |
 | ---------------------- | ------------------------------------------------------------------------------------------------------ |
 | `packages/cli`         | `@ashlar/cli`, the `ash` binary                                                                        |
-| `packages/core`        | `@ashlar/core`, the domain logic: libraries, workspaces, graph, ship, publish                          |
+| `packages/core`        | `@ashlar/core`, the domain logic: the universe, libraries, envs and task pipelines, publish            |
 | `packages/env-default` | `@ashlar/env-default`, the default env (TypeScript, Vite, Vitest, Oxlint, Storybook) and its templates |

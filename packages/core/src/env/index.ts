@@ -1,0 +1,62 @@
+// Envs and kinds. An env is versioned and offers kinds; a kind's lifecycle
+// steps are lists of tasks. The universe names a default env, a library can
+// override it, and a block can override its library. Core never imports an
+// env: the CLI passes in the envs it knows. Spec E1-E7, K1-K3.
+
+import { AshError } from '../errors.ts'
+import type { BlockVersion } from '../library/index.ts'
+import type { Task } from '../pipeline/index.ts'
+import type { UniverseConfig } from '../universe/index.ts'
+
+export interface Kind {
+  readonly build: readonly Task[]
+}
+
+export interface Env {
+  // Name and exact version, like "@ashlar/env-default@0.1.0".
+  readonly id: string
+  readonly kinds: Readonly<Record<string, Kind>>
+}
+
+// Spec E2: block, then library, then universe.
+export function resolveEnv(levels: {
+  readonly block?: string
+  readonly library?: string
+  readonly universe: string
+}): string {
+  return levels.block ?? levels.library ?? levels.universe
+}
+
+// Spec E3: a shipped version builds with the env it recorded. A version
+// written before it recorded one resolves the way a new version would.
+export function envForVersion(
+  v: BlockVersion,
+  universe: UniverseConfig,
+): string {
+  return (
+    v.manifest.ashlar.builtWith ??
+    resolveEnv({
+      block: v.manifest.ashlar.env,
+      library: v.library.config.env,
+      universe: universe.env,
+    })
+  )
+}
+
+export function findEnv(envs: readonly Env[], id: string): Env {
+  const env = envs.find((e) => e.id === id)
+  if (!env) {
+    const known = envs.map((e) => e.id).join(', ') || 'none'
+    throw new AshError(`env ${id} is not available. This ash knows: ${known}.`)
+  }
+  return env
+}
+
+export function findKind(env: Env, kind: string): Kind {
+  const found = env.kinds[kind]
+  if (!found) {
+    const known = Object.keys(env.kinds).join(', ')
+    throw new AshError(`env ${env.id} has no kind "${kind}". It has: ${known}.`)
+  }
+  return found
+}

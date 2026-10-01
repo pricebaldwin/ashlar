@@ -28,6 +28,19 @@ FLAGS
 "
 `;
 
+exports[`app > keeps the documented surface stable > ash config 1`] = `
+"USAGE
+  ash config [--path]
+  ash config --help
+
+Show where your config lives and what it says
+
+FLAGS
+     [--path]  Print only the config file path
+  -h  --help   Print help information and exit
+"
+`;
+
 exports[`app > keeps the documented surface stable > ash create 1`] = `
 "USAGE
   ash create <template> <name>
@@ -88,18 +101,53 @@ ARGUMENTS
 "
 `;
 
-exports[`app > keeps the documented surface stable > ash publish 1`] = `
+exports[`app > keeps the documented surface stable > ash library create 1`] = `
 "USAGE
-  ash publish [<library>]
-  ash publish --help
+  ash library create [--env env] <name>
+  ash library create --help
 
-Push library versions the registry does not have yet
+Add a library to your universe
 
 FLAGS
-  -h --help  Print help information and exit
+     [--env]  Env for this library's blocks, overriding the universe default
+  -h  --help  Print help information and exit
+
+ARGUMENTS
+  name  Library name: lowercase letters, digits, and dashes
+"
+`;
+
+exports[`app > keeps the documented surface stable > ash publish 1`] = `
+"USAGE
+  ash publish [--dry-run] [<library>]
+  ash publish --help
+
+Push universe versions the registry does not have yet
+
+FLAGS
+     [--dry-run]  List what would be published without building anything
+  -h  --help      Print help information and exit
 
 ARGUMENTS
   [library]  Library to publish, all by default
+"
+`;
+
+exports[`app > keeps the documented surface stable > ash setup 1`] = `
+"USAGE
+  ash setup [--dir path] [--from git-url] [--scope scope] [--registry url] [--git-name name] [--git-email email]
+  ash setup --help
+
+Create or clone your universe and check this machine is ready
+
+FLAGS
+     [--dir]        Where the universe lives, or an existing one to use
+     [--from]       Clone an existing universe instead of creating one
+     [--scope]      npm scope for a new universe, like @acme
+     [--registry]   npm-compatible registry a new universe publishes to
+     [--git-name]   Name for commits, if git has none configured
+     [--git-email]  Email for commits, if git has none configured
+  -h  --help        Print help information and exit
 "
 `;
 

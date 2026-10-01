@@ -1,0 +1,81 @@
+// Test helpers for core, the envs, and the CLI. Not tests themselves, and not
+// part of the public API: exported as @ashlar/core/testing so other packages'
+// tests can build fixtures the same way.
+
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { realExec } from './exec/index.ts'
+import { writeJson } from './files.ts'
+import { packageName } from './identity/index.ts'
+import { createLibrary } from './library/index.ts'
+import { createUniverse, type Universe } from './universe/index.ts'
+
+// Real path, since macOS's tmpdir is a symlink and paths get compared.
+export async function tempDir(prefix = 'ashlar-test-'): Promise<string> {
+  return realpath(await mkdtemp(join(tmpdir(), prefix)))
+}
+
+// Commits in tests ignore the machine's git config (signing, hooks, identity)
+// and use a fixed identity instead.
+export function hermeticGit(): void {
+  process.env.GIT_CONFIG_GLOBAL = '/dev/null'
+  process.env.GIT_CONFIG_NOSYSTEM = '1'
+  process.env.GIT_AUTHOR_NAME = 'Ashlar Test'
+  process.env.GIT_AUTHOR_EMAIL = 'test@ashlar.invalid'
+  process.env.GIT_COMMITTER_NAME = 'Ashlar Test'
+  process.env.GIT_COMMITTER_EMAIL = 'test@ashlar.invalid'
+}
+
+export const TEST_ENV_ID = '@ashlar/env-test@1.0.0'
+
+// A universe with the given libraries, in a fresh temp directory.
+export async function makeUniverse(
+  opts: {
+    readonly scope?: string
+    readonly registry?: string
+    readonly env?: string
+    readonly libraries?: readonly string[]
+  } = {},
+): Promise<Universe> {
+  hermeticGit()
+  const universe = await createUniverse({
+    dir: join(await tempDir(), 'universe'),
+    scope: opts.scope ?? '@test',
+    registry: opts.registry ?? 'http://registry.invalid/',
+    env: opts.env ?? TEST_ENV_ID,
+    exec: realExec,
+  })
+  for (const name of opts.libraries ?? []) {
+    await createLibrary({ universe, name, exec: realExec })
+  }
+  return universe
+}
+
+// Writes a version directory by hand, the way ship will later. `files` are
+// paths relative to the version directory.
+export async function writeVersion(
+  universe: Universe,
+  library: string,
+  block: string,
+  version: string,
+  opts: {
+    readonly kind?: string
+    readonly manifest?: Record<string, unknown>
+    readonly files?: Readonly<Record<string, string>>
+  } = {},
+): Promise<string> {
+  const dir = join(universe.root, library, block, version)
+  await mkdir(dir, { recursive: true })
+  await writeJson(join(dir, 'package.json'), {
+    name: packageName(universe.config.scope, library, block),
+    version,
+    ...opts.manifest,
+    ashlar: { kind: opts.kind ?? 'node', ...(opts.manifest?.ashlar as object) },
+  })
+  for (const [path, text] of Object.entries(opts.files ?? {})) {
+    await mkdir(dirname(join(dir, path)), { recursive: true })
+    await writeFile(join(dir, path), text)
+  }
+  return dir
+}

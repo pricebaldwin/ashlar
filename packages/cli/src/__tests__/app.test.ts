@@ -11,6 +11,9 @@ describe('app', () => {
   it('routes the command surface from spec section 7', () => {
     const names = routes.getAllEntries().map((e) => e.name.original)
     expect(names).toEqual([
+      'setup',
+      'config',
+      'library',
       'init',
       'create',
       'add',
@@ -59,7 +62,6 @@ describe('runAsh', () => {
   })
 
   it('accepts optional positionals and repeated blocks', async () => {
-    expect((await runAsh(['publish'])).stderr).toContain('not implemented yet')
     expect((await runAsh(['ship'])).stderr).toContain('not implemented yet')
     expect(
       (await runAsh(['ship', 'a', 'b', '--minor', '--scratch'])).stderr,
