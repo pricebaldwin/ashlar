@@ -4,7 +4,12 @@ import { describe, expect, it } from 'vitest'
 import type { Env } from '../../env/index.ts'
 import type { Exec, ExecResult } from '../../exec/index.ts'
 import type { BlockVersion } from '../../library/index.ts'
-import { makeUniverse, TEST_ENV_ID, writeVersion } from '../../testing.ts'
+import {
+  fakeRegistry,
+  makeUniverse,
+  TEST_ENV_ID,
+  writeVersion,
+} from '../../testing.ts'
 import {
   distTag,
   npmRegistry,
@@ -12,7 +17,6 @@ import {
   planPublish,
   publishOrder,
   type PublishEvent,
-  type Registry,
   runPublish,
 } from '../index.ts'
 
@@ -190,32 +194,6 @@ describe('publishOrder', () => {
     ).toThrow('dependency cycle')
   })
 })
-
-type FakeRegistry = Registry & { pushed: string[]; asked: string[] }
-
-function fakeRegistry(
-  have: Record<string, string[]>,
-  latest: Record<string, string> = {},
-): FakeRegistry {
-  const pushed: string[] = []
-  const asked: string[] = []
-  return {
-    url: 'http://fake.invalid/',
-    pushed,
-    asked,
-    async info(name) {
-      asked.push(name)
-      return { versions: new Set(have[name] ?? []), latest: latest[name] }
-    },
-    async publish(dir, { tag }) {
-      const manifest = JSON.parse(
-        await readFile(join(dir, 'package.json'), 'utf8'),
-      )
-      pushed.push(`${manifest.name}@${manifest.version}:${tag}`)
-      have[manifest.name] = [...(have[manifest.name] ?? []), manifest.version]
-    },
-  }
-}
 
 // An env whose only kind records where it ran and what it found there.
 function testEnv(seen: string[] = []): Env {

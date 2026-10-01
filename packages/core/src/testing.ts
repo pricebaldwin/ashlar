@@ -2,7 +2,7 @@
 // part of the public API: exported as @ashlar/core/testing so other packages'
 // tests can build fixtures the same way.
 
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Env } from './env/index.ts'
@@ -12,6 +12,7 @@ import { writeJson } from './files.ts'
 import { packageName } from './identity/index.ts'
 import { createLibrary, versionLabel } from './library/index.ts'
 import type { Task } from './pipeline/index.ts'
+import type { Registry } from './publish/index.ts'
 import { createUniverse, type Universe } from './universe/index.ts'
 
 // Real path, since macOS's tmpdir is a symlink and paths get compared.
@@ -137,4 +138,32 @@ export async function cloneRemote(remote: string): Promise<string> {
     cwd: dirname(dir),
   })
   return dir
+}
+
+// A registry in memory: `have` lists the versions it holds, and `pushed`
+// and `asked` record what was published and looked up.
+export type FakeRegistry = Registry & { pushed: string[]; asked: string[] }
+
+export function fakeRegistry(
+  have: Record<string, string[]>,
+  latest: Record<string, string> = {},
+): FakeRegistry {
+  const pushed: string[] = []
+  const asked: string[] = []
+  return {
+    url: 'http://fake.invalid/',
+    pushed,
+    asked,
+    async info(name) {
+      asked.push(name)
+      return { versions: new Set(have[name] ?? []), latest: latest[name] }
+    },
+    async publish(dir, { tag }) {
+      const manifest = JSON.parse(
+        await readFile(join(dir, 'package.json'), 'utf8'),
+      )
+      pushed.push(`${manifest.name}@${manifest.version}:${tag}`)
+      have[manifest.name] = [...(have[manifest.name] ?? []), manifest.version]
+    },
+  }
 }
