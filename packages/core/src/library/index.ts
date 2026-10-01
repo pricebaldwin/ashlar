@@ -6,12 +6,11 @@
 
 import { mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { valid } from 'semver'
 import { AshError } from '../errors.ts'
 import type { Exec } from '../exec/index.ts'
 import { exists, isRecord, readJson, writeJson } from '../files.ts'
 import { commitPaths } from '../git/index.ts'
-import { isValidName, packageName } from '../identity/index.ts'
+import { isExactVersion, isValidName, packageName } from '../identity/index.ts'
 import type { Universe } from '../universe/index.ts'
 
 export const LIBRARY_FILE = 'ashlar.library.json'
@@ -163,10 +162,9 @@ export async function listVersions(
       }
       for (const version of await subdirectories(blockDir)) {
         const dir = join(blockDir, version)
-        // Exact semver only: valid() also accepts "v1.0.0" and "1.0.0+build"
-        // and cleans them to "1.0.0", which is what npm would publish, so the
+        // Cleaned versions like "v1.0.0" would publish as "1.0.0", so the
         // registry would never seem to have them.
-        if (valid(version) !== version) {
+        if (!isExactVersion(version)) {
           throw new AshError(
             `${dir}: version directories are named by exact semver, like 1.0.0 (no leading v, no build metadata)`,
           )
@@ -188,14 +186,16 @@ export async function listVersions(
 export function parseBlockManifest(
   raw: unknown,
   source: string,
-  expected: { readonly name: string; readonly version: string },
+  // A version directory's manifest must match where it sits. A workspace
+  // block's version is not checked: ship assigns it.
+  expected: { readonly name: string; readonly version?: string },
 ): BlockManifest {
   const bad = (why: string) => new AshError(`${source}: ${why}`)
   if (!isRecord(raw)) throw bad('expected a JSON object')
   if (raw.name !== expected.name) {
     throw bad(`"name" must be "${expected.name}" to match where it sits`)
   }
-  if (raw.version !== expected.version) {
+  if (expected.version !== undefined && raw.version !== expected.version) {
     throw bad(`"version" must be "${expected.version}" to match its directory`)
   }
   if (raw.scripts !== undefined) {
@@ -212,7 +212,7 @@ export function parseBlockManifest(
     }
     // Spec D3. A range would also hide the dependency from publish ordering.
     for (const [name, spec] of Object.entries(deps as Record<string, string>)) {
-      if (name.startsWith(`${scope}/`) && valid(spec) !== spec) {
+      if (name.startsWith(`${scope}/`) && !isExactVersion(spec)) {
         throw bad(
           `"${field}": ${name} is a block in this universe, so it pins an exact version, not "${spec}"`,
         )
