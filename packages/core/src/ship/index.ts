@@ -31,8 +31,19 @@ import {
   sameBlockFiles,
 } from '../library/index.ts'
 import type { PipelineEvent } from '../pipeline/index.ts'
-import type { Registry } from '../publish/index.ts'
-import type { Universe } from '../universe/index.ts'
+import {
+  planPublish,
+  type PublishEvent,
+  type PublishPlan,
+  type Registry,
+  runPublish,
+} from '../publish/index.ts'
+import {
+  pushUniverse,
+  type SyncEvent,
+  syncUniverse,
+  type Universe,
+} from '../universe/index.ts'
 import {
   listWorkspaceBlocks,
   recordBases,
@@ -308,4 +319,82 @@ function commitMessage(items: readonly PlannedBlock[]): string {
   if (items.length === 1) return `Ship ${items[0]!.label}`
   const list = items.map((item) => `- ${item.label}`).join('\n')
   return `Ship ${items.length} blocks\n\n${list}`
+}
+
+export type ShipEvent =
+  | RunShipEvent
+  | SyncEvent
+  | { readonly type: 'publish-planned'; readonly plan: PublishPlan }
+  | PublishEvent
+
+export interface ShipOptions {
+  readonly workspace: Workspace
+  readonly universe: Universe
+  readonly envs: readonly Env[]
+  readonly exec: Exec
+  readonly bump: Bump
+  readonly select?: readonly BlockRef[]
+  // The universe's registry, asked for once the universe is up to date,
+  // since the pull may have changed its config.
+  readonly registryFor: (universe: Universe) => Registry
+  readonly onEvent: (event: ShipEvent) => void
+}
+
+export interface ShipResult {
+  readonly plan: ShipPlan
+  // As it was after the pull.
+  readonly universe: Universe
+  readonly commit?: string
+  // How many versions on-ship publish pushed; undefined when nothing
+  // shipped or the publish mode is manual.
+  readonly published?: number
+}
+
+// Spec section 6 (Ship). Brings the universe up to date (step 0, V8),
+// plans, verifies and commits (steps 2 to 7), pushes, and then, when the
+// publish mode is on-ship, runs the whole publish routine (step 8, P2, P3).
+// Once the commit exists, a failed push or publish says what it leaves
+// behind and how to finish.
+export async function ship(opts: ShipOptions): Promise<ShipResult> {
+  const { exec, onEvent } = opts
+  const chosen = selectBlocks(
+    await listWorkspaceBlocks(opts.workspace),
+    opts.select,
+  )
+  const { universe, upstream } = await syncUniverse(opts.universe, {
+    exec,
+    paths: [...new Set(chosen.map((b) => b.library))],
+    onEvent,
+  })
+  const registry = opts.registryFor(universe)
+  const plan = await planShip({ ...opts, universe, registry })
+  if (plan.items.length === 0) return { plan, universe }
+
+  const { commit } = await runShip(plan, { ...opts, universe })
+  const shipped = `shipped as commit ${commit.slice(0, 7)}`
+  try {
+    await pushUniverse(universe, { exec, upstream, onEvent })
+  } catch (error) {
+    throw new AshError(
+      `${shipped}, but ${reason(error)}\nNothing was published. Bring the universe at ${universe.root} up to date (git pull --rebase, then git push), then run \`ash publish\`.`,
+      { cause: error },
+    )
+  }
+  if (universe.config.publish !== 'on-ship') return { plan, universe, commit }
+
+  try {
+    const published = await planPublish({ universe, registry, envs: opts.envs })
+    onEvent({ type: 'publish-planned', plan: published })
+    await runPublish(published, { universe, envs: opts.envs, exec, onEvent })
+    return { plan, universe, commit, published: published.items.length }
+  } catch (error) {
+    throw new AshError(
+      `${shipped}, but publishing failed: ${reason(error)}\nFix that and run \`ash publish\`; it picks up where it stopped.`,
+      { cause: error },
+    )
+  }
+}
+
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }

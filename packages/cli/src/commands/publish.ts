@@ -1,14 +1,17 @@
 import {
   resolveUniverse,
   planPublish,
-  type PlannedVersion,
-  type PublishEvent,
   runPublish,
   universeRegistry,
 } from '@ashlar/core'
 import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
 import { expected, write } from '../expected.ts'
+import {
+  countVersions,
+  describeVersion,
+  writeTaskEvent,
+} from '../publish-output.ts'
 
 interface PublishFlags {
   readonly dryRun?: boolean
@@ -29,8 +32,6 @@ export const publishCommand = buildCommand({
         envs: this.envs,
         library,
       })
-      const count = (n: number) => `${n} version${n === 1 ? '' : 's'}`
-
       if (plan.items.length === 0) {
         write(this, `Nothing to publish: ${registry.url} has every version.`)
         return
@@ -38,9 +39,9 @@ export const publishCommand = buildCommand({
       if (flags.dryRun) {
         write(
           this,
-          `Would publish ${count(plan.items.length)} to ${registry.url}:`,
+          `Would publish ${countVersions(plan.items.length)} to ${registry.url}:`,
         )
-        for (const item of plan.items) write(this, `  ${describe(item)}`)
+        for (const item of plan.items) write(this, `  ${describeVersion(item)}`)
         return
       }
 
@@ -48,13 +49,12 @@ export const publishCommand = buildCommand({
         universe,
         envs: this.envs,
         exec: this.exec,
-        onEvent: (event: PublishEvent) => {
-          if (event.type === 'version-start') write(this, describe(event.item))
-          else if (event.type === 'task-start') write(this, `  ${event.task}`)
-          else if (event.type === 'task-log') write(this, `    ${event.line}`)
-        },
+        onEvent: (event) => writeTaskEvent(this, event),
       })
-      write(this, `Published ${count(plan.items.length)} to ${registry.url}.`)
+      write(
+        this,
+        `Published ${countVersions(plan.items.length)} to ${registry.url}.`,
+      )
     })
   },
   parameters: {
@@ -80,8 +80,3 @@ export const publishCommand = buildCommand({
   },
   docs: { brief: 'Push universe versions the registry does not have yet' },
 })
-
-function describe(item: PlannedVersion): string {
-  const tag = item.tag === 'latest' ? '' : `, tag ${item.tag}`
-  return `${item.label} (${item.kind}, ${item.envId}${tag})`
-}
