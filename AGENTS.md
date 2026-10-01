@@ -4,14 +4,19 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 
 ## Spec and model
 
-- `docs/spec.md` (v1.1) is the source of truth. IDs like `S5` or `E2` refer to it; each core module's header lists the IDs it covers. Spec section 11 maps IDs from the v1.0 draft, which used "uxiom" for block.
+- `docs/spec.md` (v1.2) is the source of truth. IDs like `S5` or `E2` refer to it; each core module's header lists the IDs it covers. Spec section 11 lists what changed in each version, back to the v1.0 draft, which used "uxiom" for block.
+- The spec is not committed (it carries the author's own scope and hosts), so a fresh clone has no `docs/`. Ask for it rather than guessing what an ID means.
 - An **env** defaults at the universe and can be overridden per library and per block. It offers **kinds** (`node`, ...), and each kind's lifecycle steps are lists of **tasks**. Core decides which blocks run and in what order; the env decides how one block is processed.
 
 ## Status
 
 - Working: `setup`, `config`, `library create`, `init`, `create`, `ship` (new blocks only), `publish`. Every other command exits 1 with `not implemented yet`, and `deps/` and `graph/` in core hold only a header comment.
-- Tasks are built-in code in `env-default` (spec T2) until ship exists; then they become blocks.
-- Deferred on purpose: publish stops at the first failing version, so unrelated later versions wait until it is fixed (open question 17).
+- Tasks are built-in code in `env-default` (spec T2) until ship handles changes to existing blocks; then they become blocks.
+- Deferred on purpose: publish stops at the first failing version, so unrelated later versions wait until it is fixed (open question 17). On-ship publish runs that whole routine (P2, P3), not just what was shipped, so an unrelated broken version can fail it after the ship commit; ship then says to run `ash publish`.
+- Ship ships new blocks only. A block that changed since its base stops the whole ship with `not implemented yet` instead of being left out silently (S2). The three-way merge (S5) and the dependents cascade (S3) come next, with `graph`.
+- Ship leaves out step 1 (the fast workspace build): it needs the `.ashlar/harness/` that W3 describes, which nothing generates yet. The isolated build and tests (step 3) are the gate. `--scratch` is not implemented.
+- A new block can't pin another block that is new in the same ship (S7): the isolated install fetches universe pins from the registry, so a pin must already be published. Installing unpublished builds is the problem the cascade has too (open question 19).
+- `env-default` stayed at 0.1.0 when it gained vitest and a test task, because nothing had shipped with it and build output did not change. From now on any change to `NODE_TOOLCHAIN`, a task, or build output is a new env version (E8), or rebuilding an old version changes what it was.
 
 ## Architecture
 
@@ -30,7 +35,8 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 - Validate answers as they are given: pass `validate` to `flagOrAsk` (`check()` turns a core function that throws `AshError` into one). A bad typed answer is re-asked in place; a bad flag value is an error. Validating later in core throws away every earlier answer.
 - Paths from flags and answers go through `resolvePath`, or `~/x` becomes a directory literally named `~`.
 - Expected failures: core throws `AshError`, and each command wraps its body in `expected()`, which returns it as an `Error` (exit 1). Anything else is a bug and keeps its stack. Stricli usage errors exit 251 (unknown command) and 252 (bad argument).
-- Find the universe with `resolveUniverse({ cwd, configDir })`, never by assuming the cwd. Only `ash setup` writes the user config.
+- Find the universe with `resolveUniverse({ cwd, configDir })`, never by assuming the cwd, and the workspace with `resolveWorkspace({ cwd, universe })`. Only `ash setup` writes the user config. A workspace records the universe's scope, not its path: V7 allows several checkouts, and the scope is unique (V6).
+- Blocks are written `library.block` on the command line and parsed with `parseBlockRef` (U8). The path form `library/block` is refused, not accepted as an alias.
 
 ## Processes, git, registries
 
@@ -38,12 +44,14 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 - Never commit with a guessed identity: commits and `readGitIdentity` pass `-c user.useConfigOnly=true`. Setup sets a missing identity on the universe repo only, never globally.
 - Never read or write registry credentials; publishing goes through the npm CLI. Reject registry URLs containing a user or password (they get committed). Every npm call passes `--<scope>:registry=<url>` as well as `--registry`, or a user-level scope registry wins.
 - No lifecycle script ever runs: manifests may not declare `scripts`, and both install and `npm publish` pass `--ignore-scripts`.
+- Commands that commit to the universe call `syncUniverse` first and `pushUniverse` after the commit (V8). The dirty check counts tracked files only, so an untracked `.DS_Store` never blocks a ship. When a commit fails, remove what was written and call `unstagePaths`: `git add` has already staged it, and a leftover staged file makes the next run's dirty check refuse.
+- What a block is made of is `block-files.ts`: everything but dot paths, `node_modules`, and a top-level `dist/`; symlinks are refused (S6). Ship verifies and commits the same snapshot, and compares a block with its base by this set.
 
 ## TypeScript and tests
 
 - Local imports use the `.ts` extension. `verbatimModuleSyntax` is on, so types need `import type`. Unused locals and parameters are errors. `pnpm check` is the gate before committing.
-- Tests go in `__tests__/` beside the code. Shared fixtures come from `@ashlar/core/testing` (`makeUniverse`, `writeVersion`, `tempDir`, `hermeticGit`). CLI tests use `runAsh` (`src/test-context.ts`), which defaults `home` and `configDir` to temp paths; scripted answers pass through each prompt's check, and rejected ones land in `result.rejected`.
-- Tests that commit call `hermeticGit()`. The publish test runs Verdaccio in-process on a random port with `npm_config_userconfig` at a temp file; it needs `pnpm` and `npm` on PATH and network or a warm pnpm store.
+- Tests go in `__tests__/` beside the code. Shared fixtures come from `@ashlar/core/testing` (`makeUniverse`, `writeVersion`, `tempDir`, `hermeticGit`; `testEnv` for a kind that runs no tools, `fakeRegistry`, and `addRemote`/`cloneRemote` for an upstream). CLI tests use `runAsh` (`src/test-context.ts`), which defaults `home` and `configDir` to temp paths; scripted answers pass through each prompt's check, and rejected ones land in `result.rejected`.
+- Tests that commit call `hermeticGit()`. The publish and ship tests run Verdaccio in-process (`src/test-registry.ts`) on a random port with `npm_config_userconfig` at a temp file; they need `pnpm` and `npm` on PATH and network or a warm pnpm store. The node kind's tests run vitest inside vitest, which works as is.
 
 ## Nothing personal in committed files
 

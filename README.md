@@ -1,11 +1,11 @@
 # Ashlar
 
 > [!WARNING]
-> Ashlar is in very early solo development and not ready for real use. Commands, flags, and the library format will change without notice, and most commands do nothing yet.
+> Ashlar is in very early solo development and not ready for real use. Commands, flags, and the library format will change without notice, and several commands do nothing yet.
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: first milestone. `ash setup`, `ash library create`, and `ash publish` work. Every other command parses its arguments and exits with `not implemented yet`, so for now version directories are written by hand.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash create`, `ash ship`, and `ash publish` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -48,14 +48,35 @@ ash library create smoke
 
 Any npm-compatible registry works (npmjs.com, Verdaccio, GitHub Packages). Ashlar never handles credentials: it publishes through the npm CLI, so log in to the registry the way you would for npm (`npm login --registry <url>`, or a token in `~/.npmrc`). Without credentials for that exact URL, `ash publish` stops at the first block with `push failed` and npm's `ENEEDAUTH` or `E401`, and nothing after it is pushed. Rerunning after you fix it picks up where it stopped.
 
-A new universe is a git repo with `ashlar.universe.json` and a `_scratch/` area that is never published; `ash library create smoke` adds a `smoke/` library to it. A block version lives at `<library>/<block>/<version>/` and is published as `@<scope>/<library>.<block>`. Until `ash ship` exists, write one by hand:
+A new universe is a git repo with `ashlar.universe.json` and a `_scratch/` area that is never published; `ash library create smoke` adds a `smoke/` library to it. A block version lives at `<library>/<block>/<version>/` and is published as `@<scope>/<library>.<block>`. On the command line a block is `<library>.<block>`, like `smoke.hello`, or its full package name.
+
+### Make and ship a block
+
+Blocks are changed in a workspace, any directory outside the universe, and shipped back:
 
 ```
-smoke/hello/0.0.1/package.json   { "name": "@acme/smoke.hello", "version": "0.0.1", "ashlar": { "kind": "node" } }
-smoke/hello/0.0.1/src/index.ts   export const hello = (name: string): string => `Hello, ${name}`
+mkdir ~/work && cd ~/work
+ash init                       # writes .ashlar/workspace.json
+ash create node smoke.hello    # writes blocks/smoke/hello/ from the node template
+# edit blocks/smoke/hello/src/, keeping at least one src/**/*.test.ts
+ash ship                       # builds and tests in isolation, commits, publishes
 ```
 
-Then, from any directory:
+`ash ship` copies each new block somewhere private, installs only its declared dependencies plus the env's pinned toolchain (TypeScript and vitest) with `pnpm`, compiles it, and runs its tests. Only when every block passes does it write their version directories into the universe, in one commit; a failing build or test writes nothing. A block with no tests fails. A new block's first version is 0.0.1, or 0.1.0 with `--minor` and 1.0.0 with `--major`. Name blocks or libraries to ship just those (`ash ship smoke.hello`); with none, it ships every new block in the workspace. The workspace then records each block's version as its base, so a second `ash ship` finds nothing to do.
+
+When the universe's publish mode is `on-ship` (the default), ship publishes right after the commit. If publishing fails, the commit stays, and `ash publish` picks up where it stopped.
+
+If the universe has a git upstream, `ash ship` and `ash library create` pull before they start and push their commit before anything is published. They refuse to run while the universe has uncommitted changes to its config or the libraries they touch, or has diverged from its upstream; reconcile it with git, then rerun. If the push is rejected, nothing is published: run `git pull --rebase` and `git push` in the universe, then `ash publish`.
+
+Not supported yet:
+
+- Shipping a change to a block that has already shipped. Ship stops with `not implemented yet` rather than leave the change out.
+- A new block that pins another block new in the same ship. Ship the first, then pin the version it got.
+- A pin on a universe block that is not published yet. Ship refuses it before building and says to run `ash publish`.
+
+### Publish
+
+`ash publish` pushes every universe version the registry does not have yet, from any directory:
 
 ```
 ash publish --dry-run   # lists what the registry is missing, builds nothing
@@ -63,7 +84,7 @@ ash publish             # builds each missing version in a temp copy and pushes 
 ash publish smoke       # only the smoke library
 ```
 
-Each build installs only the block's declared dependencies plus the env's pinned TypeScript, using `pnpm`, so `pnpm` must be on your PATH. No lifecycle script runs, and a block's `package.json` may not declare `scripts` at all. A block whose dependencies are other blocks in the universe pins them exactly (`"@acme/smoke.hello": "0.0.1"`), and publish pushes them first.
+Each build installs only the block's declared dependencies plus the env's pinned toolchain, using `pnpm`, so `pnpm` must be on your PATH. No lifecycle script runs, and a block's `package.json` may not declare `scripts` at all. A block whose dependencies are other blocks in the universe pins them exactly (`"@acme/smoke.hello": "0.0.1"`), and publish pushes them first.
 
 ## Commands
 

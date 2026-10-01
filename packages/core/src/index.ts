@@ -1,7 +1,7 @@
 // @ashlar/core: the block domain. The universe and its libraries, versions,
-// envs and their task pipelines, the user config and setup checks, and the
-// publish routine (later ship and the graph). No terminal I/O here; the CLI
-// owns that.
+// envs and their task pipelines, the user config and setup checks, the
+// workspace, and the ship and publish routines (later the graph). No
+// terminal I/O here; the CLI owns that.
 
 export * from './build/index.ts'
 export * from './env/index.ts'
