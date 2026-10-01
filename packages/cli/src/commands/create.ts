@@ -2,9 +2,9 @@ import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
 import { notImplemented } from '../not-implemented.ts'
 
-// Spec section 6 (Create).
+// Spec E1, K2, U8, W8, section 6 (Create).
 export const createCommand = buildCommand({
-  func(this: AshContext, _flags: {}, _template: string, _name: string) {
+  func(this: AshContext, _flags: {}, _kind: string, _block: string) {
     return notImplemented('create')
   },
   parameters: {
@@ -12,13 +12,19 @@ export const createCommand = buildCommand({
       kind: 'tuple',
       parameters: [
         {
-          placeholder: 'template',
-          brief: 'Template in the library env',
+          placeholder: 'kind',
+          brief: 'Kind of block, from its env (like node)',
           parse: String,
         },
-        { placeholder: 'name', brief: 'Name of the new block', parse: String },
+        {
+          placeholder: 'block',
+          brief: 'New block, as library.block',
+          parse: String,
+        },
       ],
     },
   },
-  docs: { brief: 'Create a new block from a template in the library env' },
+  docs: {
+    brief: "Create a new block in the workspace from its env's template",
+  },
 })

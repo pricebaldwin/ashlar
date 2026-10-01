@@ -23,19 +23,20 @@ export const shipCommand = buildCommand({
       major: flag('Bump the major version'),
       minor: flag('Bump the minor version'),
       patch: flag('Bump the patch version (default)'),
-      scratch: flag('Ship to the library scratch area, unverified'),
+      scratch: flag('Ship to the universe scratch area, unverified'),
     },
     positional: {
       kind: 'array',
       parameter: {
         placeholder: 'block',
-        brief: 'Blocks to ship, every changed block by default',
+        brief:
+          'Blocks (library.block) or libraries to ship, every changed block by default',
         parse: String,
       },
     },
   },
   docs: {
     brief:
-      'Verify changed blocks, assign versions, and commit them to the library',
+      'Verify changed blocks, assign versions, and commit them to the universe',
   },
 })

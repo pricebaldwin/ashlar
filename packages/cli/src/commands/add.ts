@@ -13,7 +13,8 @@ export const addCommand = buildCommand({
       parameters: [
         {
           placeholder: 'block[@version]',
-          brief: 'Block to add, latest version by default',
+          brief:
+            'library.block, or a library for all its blocks; latest version by default',
           parse: String,
         },
       ],

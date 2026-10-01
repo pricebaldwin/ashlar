@@ -11,7 +11,7 @@ FLAGS
   -h --help  Print help information and exit
 
 ARGUMENTS
-  block[@version]  Block to add, latest version by default
+  block[@version]  library.block, or a library for all its blocks; latest version by default
 "
 `;
 
@@ -43,17 +43,17 @@ FLAGS
 
 exports[`app > keeps the documented surface stable > ash create 1`] = `
 "USAGE
-  ash create <template> <name>
+  ash create <kind> <block>
   ash create --help
 
-Create a new block from a template in the library env
+Create a new block in the workspace from its env's template
 
 FLAGS
   -h --help  Print help information and exit
 
 ARGUMENTS
-  template  Template in the library env
-  name      Name of the new block
+  kind   Kind of block, from its env (like node)
+  block  New block, as library.block
 "
 `;
 
@@ -74,14 +74,13 @@ ARGUMENTS
 
 exports[`app > keeps the documented surface stable > ash init 1`] = `
 "USAGE
-  ash init [--library path-or-remote]
+  ash init
   ash init --help
 
 Set up the current directory as a workspace
 
 FLAGS
-     [--library]  Library the workspace uses
-  -h  --help      Print help information and exit
+  -h --help  Print help information and exit
 "
 `;
 
@@ -97,7 +96,7 @@ FLAGS
 
 ARGUMENTS
   npm-module  npm package to install
-  block       Block that depends on it
+  block       Block that depends on it, as library.block
 "
 `;
 
@@ -156,17 +155,17 @@ exports[`app > keeps the documented surface stable > ash ship 1`] = `
   ash ship [--major] [--minor] [--patch] [--scratch] <block>...
   ash ship --help
 
-Verify changed blocks, assign versions, and commit them to the library
+Verify changed blocks, assign versions, and commit them to the universe
 
 FLAGS
      [--major]    Bump the major version
      [--minor]    Bump the minor version
      [--patch]    Bump the patch version (default)
-     [--scratch]  Ship to the library scratch area, unverified
+     [--scratch]  Ship to the universe scratch area, unverified
   -h  --help      Print help information and exit
 
 ARGUMENTS
-  block...  Blocks to ship, every changed block by default
+  block...  Blocks (library.block) or libraries to ship, every changed block by default
 "
 `;
 
@@ -187,12 +186,12 @@ exports[`app > keeps the documented surface stable > ash update 1`] = `
   ash update [<block>]
   ash update --help
 
-Pull newer library or scratch versions into the workspace
+Pull newer universe or scratch versions into the workspace
 
 FLAGS
   -h --help  Print help information and exit
 
 ARGUMENTS
-  [block]  Block to update, all by default
+  [block]  Block to update (library.block), all by default
 "
 `;

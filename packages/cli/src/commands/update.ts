@@ -13,12 +13,12 @@ export const updateCommand = buildCommand({
       parameters: [
         {
           placeholder: 'block',
-          brief: 'Block to update, all by default',
+          brief: 'Block to update (library.block), all by default',
           parse: String,
           optional: true,
         },
       ],
     },
   },
-  docs: { brief: 'Pull newer library or scratch versions into the workspace' },
+  docs: { brief: 'Pull newer universe or scratch versions into the workspace' },
 })

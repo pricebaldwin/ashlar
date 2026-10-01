@@ -2,25 +2,12 @@ import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
 import { notImplemented } from '../not-implemented.ts'
 
-interface InitFlags {
-  readonly library?: string
-}
-
-// Spec W1-W3.
+// Spec W1-W3, W7. No flags: the universe is the one `ash setup` recorded
+// (V6, V7), so a workspace never has to be told where it is.
 export const initCommand = buildCommand({
-  func(this: AshContext, _flags: InitFlags) {
+  func(this: AshContext) {
     return notImplemented('init')
   },
-  parameters: {
-    flags: {
-      library: {
-        kind: 'parsed',
-        parse: String,
-        placeholder: 'path-or-remote',
-        brief: 'Library the workspace uses',
-        optional: true,
-      },
-    },
-  },
+  parameters: {},
   docs: { brief: 'Set up the current directory as a workspace' },
 })

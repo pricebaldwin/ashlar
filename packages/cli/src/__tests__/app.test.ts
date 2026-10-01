@@ -44,9 +44,9 @@ describe('app', () => {
 
 describe('runAsh', () => {
   it('exits 1 with a message for an unbuilt command', async () => {
-    const result = await runAsh(['create', 'lib-template', 'button'])
+    const result = await runAsh(['add', 'smoke.hello'])
     expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain('ash create: not implemented yet')
+    expect(result.stderr).toContain('ash add: not implemented yet')
   })
 
   it('rejects an unknown flag before the command runs', async () => {
@@ -62,9 +62,9 @@ describe('runAsh', () => {
   })
 
   it('accepts optional positionals and repeated blocks', async () => {
-    expect((await runAsh(['ship'])).stderr).toContain('not implemented yet')
+    expect((await runAsh(['update'])).stderr).toContain('not implemented yet')
     expect(
-      (await runAsh(['ship', 'a', 'b', '--minor', '--scratch'])).stderr,
+      (await runAsh(['ship', 'a.b', 'a.c', '--minor', '--scratch'])).stderr,
     ).toContain('not implemented yet')
   })
 })

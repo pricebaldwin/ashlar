@@ -18,7 +18,7 @@ export const installCommand = buildCommand({
         },
         {
           placeholder: 'block',
-          brief: 'Block that depends on it',
+          brief: 'Block that depends on it, as library.block',
           parse: String,
         },
       ],
