@@ -15,8 +15,14 @@ import {
   tempDir,
   testEnv,
 } from '@ashlar/core/testing'
-import { describe, expect, it } from 'vitest'
+import { ENV_DEFAULT_ID } from '@ashlar/env-default'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runAsh } from '../test-context.ts'
+import {
+  startRegistry,
+  TEST_SCOPE,
+  type TestRegistry,
+} from '../test-registry.ts'
 
 // git runs for real; npm is scripted as a registry that starts empty.
 function scriptedNpm(opts: { publishFails?: boolean } = {}) {
@@ -211,4 +217,71 @@ describe('ash ship', () => {
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain('Run `ash init`')
   })
+})
+
+// The real thing: the default env's install, compile, and vitest, and npm
+// and pnpm against a Verdaccio in this process.
+describe('ash ship against a registry', () => {
+  let registry: TestRegistry
+  beforeAll(async () => {
+    registry = await startRegistry()
+  }, 60_000)
+  afterAll(() => registry?.close())
+
+  it('creates, ships, and publishes a block, then one that pins it', async () => {
+    const universe = await makeUniverse({
+      scope: TEST_SCOPE,
+      registry: registry.url,
+      env: ENV_DEFAULT_ID,
+      libraries: ['ship'],
+    })
+    const configDir = await tempDir()
+    await updateUserConfig(configDir, { universe: universe.root })
+    const cwd = await tempDir()
+    const ash = (...argv: string[]) => runAsh(argv, { cwd, configDir })
+    expect((await ash('init')).exitCode).toBe(0)
+    expect((await ash('create', 'node', 'ship.hello')).exitCode).toBe(0)
+
+    const first = await ash('ship')
+    expect(first.stderr).toBe('')
+    expect(first.exitCode).toBe(0)
+    expect(first.stdout).toContain('  install\n  compile\n  manifest\n  test\n')
+    expect(first.stdout).toContain('Published 1 version.')
+    expect(await registry.view(`${TEST_SCOPE}/ship.hello`)).toMatchObject({
+      version: '0.0.1',
+      ashlar: { kind: 'node', builtWith: ENV_DEFAULT_ID },
+    })
+
+    // Verifying it installs the pin from the registry.
+    expect((await ash('create', 'node', 'ship.greet')).exitCode).toBe(0)
+    const greet = join(cwd, 'blocks', 'ship', 'greet')
+    const manifest = JSON.parse(
+      await readFile(join(greet, 'package.json'), 'utf8'),
+    )
+    await writeFile(
+      join(greet, 'package.json'),
+      JSON.stringify({
+        ...manifest,
+        dependencies: { [`${TEST_SCOPE}/ship.hello`]: '0.0.1' },
+      }),
+    )
+    await writeFile(
+      join(greet, 'src', 'index.ts'),
+      `import { hello } from '${TEST_SCOPE}/ship.hello'\nexport const greet = (): string => hello('universe')\n`,
+    )
+    await writeFile(
+      join(greet, 'src', '__tests__', 'index.test.ts'),
+      "import { expect, it } from 'vitest'\nimport { greet } from '../index.ts'\nit('greets', () => {\n  expect(greet()).toBe('Hello, universe')\n})\n",
+    )
+    const second = await ash('ship', 'ship.greet', '--minor')
+    expect(second.stderr).toBe('')
+    expect(second.exitCode).toBe(0)
+    expect(await registry.view(`${TEST_SCOPE}/ship.greet`)).toMatchObject({
+      version: '0.1.0',
+      dependencies: { [`${TEST_SCOPE}/ship.hello`]: '0.0.1' },
+    })
+    expect((await ash('ship')).stdout).toBe(
+      'Nothing to ship: every block matches its base.\n',
+    )
+  }, 300_000)
 })

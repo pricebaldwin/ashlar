@@ -1,14 +1,9 @@
-import { once } from 'node:events'
-import { writeFile } from 'node:fs/promises'
-import type { Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
-import { type Exec, realExec } from '@ashlar/core'
+import type { Exec } from '@ashlar/core'
 import { makeUniverse, tempDir, writeVersion } from '@ashlar/core/testing'
 import { ENV_DEFAULT_ID } from '@ashlar/env-default'
-import { runServer } from 'verdaccio'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runAsh } from '../test-context.ts'
+import { startRegistry, type TestRegistry } from '../test-registry.ts'
 
 const HELLO = {
   'src/index.ts':
@@ -75,64 +70,16 @@ describe('ash publish --dry-run', () => {
 // The real thing: npm and pnpm against a Verdaccio running in this process, so
 // the push path is tested without touching anyone's actual registry.
 describe('ash publish against a registry', () => {
-  let server: Server
-  let port: number
-  let registry: string
-
+  let registry: TestRegistry
   beforeAll(async () => {
-    const dir = await tempDir('ashlar-verdaccio-')
-    const app = await runServer({
-      self_path: dir,
-      storage: join(dir, 'storage'),
-      auth: { htpasswd: { file: join(dir, 'htpasswd'), max_users: 10 } },
-      uplinks: {},
-      packages: { '**': { access: '$all', publish: '$authenticated' } },
-      log: { type: 'stdout', format: 'pretty', level: 'fatal' },
-    } as never)
-    server = app.listen(0)
-    await once(server, 'listening')
-    port = (server.address() as AddressInfo).port
-    registry = `http://127.0.0.1:${port}/`
-
-    const response = await fetch(`${registry}-/user/org.couchdb.user:ashlar`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        name: 'ashlar',
-        password: 'ashlar-test-password',
-      }),
-    })
-    const { token } = (await response.json()) as { token: string }
-    // npm keys credentials by registry URL, exactly as it would for a real
-    // registry in ~/.npmrc. This replaces the user's npm config for this test
-    // file's process only. The scope line points somewhere else on purpose:
-    // a user-level scope registry beats --registry, and publish must still
-    // reach the universe's registry.
-    const npmrc = join(dir, 'npmrc')
-    await writeFile(
-      npmrc,
-      `//127.0.0.1:${port}/:_authToken=${token}\n@ashtest:registry=http://wrong.invalid/\n`,
-    )
-    process.env.npm_config_userconfig = npmrc
+    registry = await startRegistry()
   }, 60_000)
-
-  afterAll(() => {
-    server?.close()
-  })
-
-  async function view(name: string, url = registry) {
-    const result = await realExec(
-      'npm',
-      ['view', name, '--json', '--registry', url, `--@ashtest:registry=${url}`],
-      { cwd: await tempDir() },
-    )
-    return JSON.parse(result.stdout)
-  }
+  afterAll(() => registry?.close())
 
   it('builds and pushes what is missing, and a rerun has nothing to do', async () => {
     const universe = await makeUniverse({
       scope: '@ashtest',
-      registry,
+      registry: registry.url,
       env: ENV_DEFAULT_ID,
       libraries: ['smoke'],
     })
@@ -143,9 +90,9 @@ describe('ash publish against a registry', () => {
     expect(first.exitCode).toBe(0)
     expect(first.stdout).toContain('@ashtest/smoke.hello@0.0.1 (node')
     expect(first.stdout).toContain('  install\n  compile\n  manifest\n  push\n')
-    expect(first.stdout).toContain(`Published 1 version to ${registry}.`)
+    expect(first.stdout).toContain(`Published 1 version to ${registry.url}.`)
 
-    const published = await view('@ashtest/smoke.hello')
+    const published = await registry.view('@ashtest/smoke.hello')
     expect(published).toMatchObject({
       version: '0.0.1',
       'dist-tags': { latest: '0.0.1' },
@@ -155,21 +102,21 @@ describe('ash publish against a registry', () => {
 
     const again = await runAsh(['publish'], { cwd: universe.root })
     expect(again.stdout).toBe(
-      `Nothing to publish: ${registry} has every version.\n`,
+      `Nothing to publish: ${registry.url} has every version.\n`,
     )
 
     await writeVersion(universe, 'smoke', 'hello', '0.0.2', { files: HELLO })
     const next = await runAsh(['publish'], { cwd: universe.root })
     expect(next.stdout).toContain('Published 1 version')
-    expect((await view('@ashtest/smoke.hello'))['dist-tags'].latest).toBe(
-      '0.0.2',
-    )
+    expect(await registry.view('@ashtest/smoke.hello')).toMatchObject({
+      'dist-tags': { latest: '0.0.2' },
+    })
   }, 180_000)
 
   it('pushes a dependency before the block that installs it from the registry', async () => {
     const universe = await makeUniverse({
       scope: '@ashtest',
-      registry,
+      registry: registry.url,
       env: ENV_DEFAULT_ID,
       libraries: ['dep'],
     })
@@ -188,14 +135,14 @@ describe('ash publish against a registry', () => {
       result.stdout.indexOf('dep.greet@1.0.0'),
     )
     expect(result.stdout).toContain('Published 2 versions')
-    expect(await view('@ashtest/dep.greet')).toMatchObject({
+    expect(await registry.view('@ashtest/dep.greet')).toMatchObject({
       dependencies: { '@ashtest/dep.hello': '1.0.0' },
     })
   }, 180_000)
 
   it('surfaces npm refusing to publish without credentials', async () => {
     // Same registry under another URL, so npm finds no credentials for it.
-    const unauthenticated = `http://localhost:${port}/`
+    const unauthenticated = `http://localhost:${registry.port}/`
     const universe = await makeUniverse({
       scope: '@ashtest',
       registry: unauthenticated,
