@@ -1,11 +1,49 @@
+import {
+  AshError,
+  createBlock,
+  parseBlockRef,
+  resolveUniverse,
+  resolveWorkspace,
+} from '@ashlar/core'
 import { buildCommand } from '@stricli/core'
+import { relative } from 'node:path'
 import type { AshContext } from '../context.ts'
-import { notImplemented } from '../not-implemented.ts'
+import { expected, write } from '../expected.ts'
 
 // Spec E1, K2, U8, W8, section 6 (Create).
 export const createCommand = buildCommand({
-  func(this: AshContext, _flags: {}, _kind: string, _block: string) {
-    return notImplemented('create')
+  func(this: AshContext, _flags: {}, kind: string, block: string) {
+    return expected(async () => {
+      const universe = await resolveUniverse({
+        cwd: this.cwd,
+        configDir: this.configDir,
+      })
+      const workspace = await resolveWorkspace({ cwd: this.cwd, universe })
+      const ref = parseBlockRef(block, universe.config.scope)
+      if (ref.type === 'library') {
+        throw new AshError(
+          `"${block}" is a library. Name the new block as ${ref.library}.<block>.`,
+        )
+      }
+      if (ref.version) {
+        throw new AshError(
+          `"${block}": ship assigns versions, so leave off @${ref.version}`,
+        )
+      }
+      const created = await createBlock({
+        workspace,
+        universe,
+        envs: this.envs,
+        kind,
+        library: ref.library,
+        block: ref.block,
+      })
+      write(
+        this,
+        `Created ${created.name} at ${relative(this.cwd, created.dir)} (${created.kind}, ${created.envId})`,
+      )
+      write(this, 'Next: write it and its tests, then ash ship')
+    })
   },
   parameters: {
     positional: {

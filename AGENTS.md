@@ -9,7 +9,7 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 
 ## Status
 
-- Working: `setup`, `config`, `library create`, `init`, `publish`. Every other command exits 1 with `not implemented yet`, and `deps/`, `graph/`, and `ship/` in core hold only a header comment.
+- Working: `setup`, `config`, `library create`, `init`, `create`, `publish`. Every other command exits 1 with `not implemented yet`, and `deps/`, `graph/`, and `ship/` in core hold only a header comment.
 - Tasks are built-in code in `env-default` (spec T2) until ship exists; then they become blocks.
 - Deferred on purpose: publish stops at the first failing version, so unrelated later versions wait until it is fixed (open question 17).
 

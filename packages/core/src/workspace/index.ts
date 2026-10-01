@@ -4,16 +4,20 @@
 // base version of each block. It never records where the universe is: that
 // comes from the user config (V7). Spec W1-W8.
 
-import { mkdir, readdir } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
 import { AshError } from '../errors.ts'
 import { exists, isRecord, readJson, writeJson } from '../files.ts'
 import {
   blockKey,
+  FIRST_BASE,
   isExactVersion,
   isValidName,
   isValidScope,
+  packageName,
 } from '../identity/index.ts'
+import { findLibrary } from '../library/index.ts'
 import { findUniverseRoot, type Universe } from '../universe/index.ts'
 
 export const WORKSPACE_DIR = '.ashlar'
@@ -173,6 +177,66 @@ export async function listWorkspaceBlocks(
     }
   }
   return blocks
+}
+
+export interface CreateBlockOptions {
+  readonly workspace: Workspace
+  readonly universe: Universe
+  readonly envs: readonly Env[]
+  readonly kind: string
+  readonly library: string
+  readonly block: string
+}
+
+export interface CreatedBlock {
+  readonly dir: string
+  readonly name: string
+  readonly kind: string
+  readonly envId: string
+}
+
+// Spec section 6 (Create). Writes a new block from its kind's template, in
+// the env it will resolve to. It has no base, so ship treats it as new.
+export async function createBlock(
+  opts: CreateBlockOptions,
+): Promise<CreatedBlock> {
+  const { workspace, universe, block } = opts
+  const library = await findLibrary(universe, opts.library)
+  const key = blockKey(library.name, block)
+  const shipped = join(library.dir, block)
+  if (await exists(shipped)) {
+    throw new AshError(`${key} already exists in the universe at ${shipped}`)
+  }
+  const dir = blockDir(workspace, library.name, block)
+  if (await exists(dir)) {
+    throw new AshError(`${key} already exists in this workspace at ${dir}`)
+  }
+  const envId = resolveEnv({
+    library: library.config.env,
+    universe: universe.config.env,
+  })
+  const kind = findKind(findEnv(opts.envs, envId), opts.kind)
+  const name = packageName(universe.config.scope, library.name, block)
+  try {
+    for (const [path, text] of Object.entries(
+      kind.template({ library: library.name, block, name }),
+    )) {
+      await mkdir(dirname(join(dir, path)), { recursive: true })
+      await writeFile(join(dir, path), text)
+    }
+    // Written last, so a template can't replace it. Ship assigns the
+    // version; this one only stands in until then.
+    await mkdir(dir, { recursive: true })
+    await writeJson(join(dir, 'package.json'), {
+      name,
+      version: FIRST_BASE,
+      ashlar: { kind: opts.kind },
+    })
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true })
+    throw error
+  }
+  return { dir, name, kind: opts.kind, envId }
 }
 
 // Records where blocks came from (spec W6), keeping every other base and

@@ -1,8 +1,16 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { makeUniverse, tempDir } from '../../testing.ts'
+import { listBlockFiles } from '../../library/index.ts'
 import {
+  makeUniverse,
+  TEST_ENV_ID,
+  tempDir,
+  testEnv,
+  writeVersion,
+} from '../../testing.ts'
+import {
+  createBlock,
   initWorkspace,
   listWorkspaceBlocks,
   recordBases,
@@ -146,5 +154,96 @@ describe('workspace blocks', () => {
     const raw = JSON.parse(await readFile(file, 'utf8'))
     expect(Object.keys(raw.bases)).toEqual(['data.slice', 'ui.card'])
     expect(raw.note).toBe('kept')
+  })
+})
+
+describe('createBlock', () => {
+  async function setUp() {
+    const universe = await makeUniverse({
+      scope: '@acme',
+      libraries: ['smoke'],
+    })
+    const { workspace } = await initWorkspace({
+      dir: await tempDir(),
+      universe,
+    })
+    return { universe, workspace }
+  }
+
+  it('writes the kind template and a package.json with no version yet', async () => {
+    const { universe, workspace } = await setUp()
+    const created = await createBlock({
+      workspace,
+      universe,
+      envs: [testEnv()],
+      kind: 'node',
+      library: 'smoke',
+      block: 'hello',
+    })
+    expect(created).toEqual({
+      dir: join(workspace.root, 'blocks', 'smoke', 'hello'),
+      name: '@acme/smoke.hello',
+      kind: 'node',
+      envId: TEST_ENV_ID,
+    })
+    expect(await listBlockFiles(created.dir)).toEqual([
+      'package.json',
+      'src/__tests__/index.test.ts',
+      'src/index.ts',
+    ])
+    expect(
+      JSON.parse(await readFile(join(created.dir, 'package.json'), 'utf8')),
+    ).toEqual({
+      name: '@acme/smoke.hello',
+      version: '0.0.0',
+      ashlar: { kind: 'node' },
+    })
+  })
+
+  it('lists the kinds when the kind is unknown', async () => {
+    const { universe, workspace } = await setUp()
+    await expect(
+      createBlock({
+        workspace,
+        universe,
+        envs: [testEnv()],
+        kind: 'rust',
+        library: 'smoke',
+        block: 'hello',
+      }),
+    ).rejects.toThrow('has no kind "rust". It has: node.')
+  })
+
+  it('needs the library to exist', async () => {
+    const { universe, workspace } = await setUp()
+    await expect(
+      createBlock({
+        workspace,
+        universe,
+        envs: [testEnv()],
+        kind: 'node',
+        library: 'ui',
+        block: 'button',
+      }),
+    ).rejects.toThrow('no library named "ui"')
+  })
+
+  it('refuses a block the universe or the workspace already has', async () => {
+    const { universe, workspace } = await setUp()
+    const opts = {
+      workspace,
+      universe,
+      envs: [testEnv()],
+      kind: 'node',
+      library: 'smoke',
+    }
+    await writeVersion(universe, 'smoke', 'shipped', '1.0.0')
+    await expect(createBlock({ ...opts, block: 'shipped' })).rejects.toThrow(
+      'smoke.shipped already exists in the universe',
+    )
+    await createBlock({ ...opts, block: 'hello' })
+    await expect(createBlock({ ...opts, block: 'hello' })).rejects.toThrow(
+      'smoke.hello already exists in this workspace',
+    )
   })
 })
