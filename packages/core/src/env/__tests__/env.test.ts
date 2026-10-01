@@ -61,7 +61,10 @@ describe('envForVersion', () => {
 })
 
 describe('findEnv and findKind', () => {
-  const env: Env = { id: 'e@1.0.0', kinds: { node: { build: [] } } }
+  const env: Env = {
+    id: 'e@1.0.0',
+    kinds: { node: { build: [], test: [], template: () => ({}) } },
+  }
 
   it('finds what exists', () => {
     expect(findKind(findEnv([env], 'e@1.0.0'), 'node').build).toEqual([])

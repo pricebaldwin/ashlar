@@ -232,6 +232,8 @@ function testEnv(seen: string[] = []): Env {
             },
           },
         ],
+        test: [],
+        template: () => ({}),
       },
     },
   }

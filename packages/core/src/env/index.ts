@@ -1,15 +1,29 @@
 // Envs and kinds. An env is versioned and offers kinds; a kind's lifecycle
-// steps are lists of tasks. The universe names a default env, a library can
-// override it, and a block can override its library. Core never imports an
-// env: the CLI passes in the envs it knows. Spec E1-E7, K1-K3.
+// steps are lists of tasks, and it supplies the template `ash create` writes.
+// The universe names a default env, a library can override it, and a block
+// can override its library. Core never imports an env: the CLI passes in the
+// envs it knows. Spec E1-E8, K1-K3, B3.
 
 import { AshError } from '../errors.ts'
 import type { BlockVersion } from '../library/index.ts'
 import type { Task } from '../pipeline/index.ts'
 import type { UniverseConfig } from '../universe/index.ts'
 
+export interface TemplateContext {
+  readonly library: string
+  readonly block: string
+  // The block's package name, like "@acme/ui.button".
+  readonly name: string
+}
+
 export interface Kind {
   readonly build: readonly Task[]
+  // Runs after build, in the same isolated directory, before a version ships
+  // (spec B3). Publish runs build only.
+  readonly test: readonly Task[]
+  // The source files `ash create` writes for a new block, by path relative to
+  // the block. Core writes the block's package.json itself.
+  template(ctx: TemplateContext): Readonly<Record<string, string>>
 }
 
 export interface Env {

@@ -1,13 +1,15 @@
-import { access, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { access, readdir, writeFile } from 'node:fs/promises'
+import { join, sep } from 'node:path'
 import { AshError, type Kind, run, type Task } from '@ashlar/core'
 
 // Exact toolchain versions (spec E1). The isolated build installs these next
 // to the block's own dependencies, so a version rebuilt later gets the same
-// tools, and nothing comes from this repo's own node_modules.
+// tools, and nothing comes from this repo's own node_modules. Changing one
+// means a new env version (spec E8).
 export const NODE_TOOLCHAIN = {
   typescript: '6.0.3',
   '@types/node': '24.19.0',
+  vitest: '4.1.11',
 } as const
 
 const TSCONFIG = {
@@ -85,6 +87,43 @@ const compile: Task = {
   },
 }
 
+// Generated like the tsconfig, so a block never carries its own (spec E1).
+const VITEST_CONFIG = `export default {
+  test: { include: ['src/**/*.test.ts'], environment: 'node' },
+}
+`
+
+// Spec U1, B3: a block has tests, and they pass before it ships. A block
+// with none fails rather than shipping untested.
+const test: Task = {
+  name: 'test',
+  async run(ctx) {
+    if ((await findTests(join(ctx.workDir, 'src'))).length === 0) {
+      throw new AshError(
+        'a node block needs at least one test, named src/**/*.test.ts',
+      )
+    }
+    await writeFile(join(ctx.workDir, 'vitest.config.mjs'), VITEST_CONFIG)
+    await run(
+      ctx.exec,
+      join(ctx.workDir, 'node_modules', '.bin', 'vitest'),
+      ['run', '--config', 'vitest.config.mjs'],
+      { cwd: ctx.workDir },
+    )
+  },
+}
+
+async function findTests(src: string): Promise<string[]> {
+  try {
+    const paths = await readdir(src, { recursive: true })
+    return paths.filter(
+      (p) => p.endsWith('.test.ts') && !p.split(sep).includes('node_modules'),
+    )
+  } catch {
+    return []
+  }
+}
+
 // Writes the manifest that gets published: the block's own, plus the output
 // layout this kind produces and the env it was built with (spec E3). The
 // toolchain added for the install is left out.
@@ -105,7 +144,25 @@ const manifest: Task = {
   },
 }
 
-export const nodeKind: Kind = { build: [install, compile, manifest] }
+export const nodeKind: Kind = {
+  build: [install, compile, manifest],
+  test: [test],
+  template: ({ name }) => ({
+    'src/index.ts': `// ${name}
+
+export function hello(who: string): string {
+  return \`Hello, \${who}\`
+}
+`,
+    'src/__tests__/index.test.ts': `import { expect, it } from 'vitest'
+import { hello } from '../index.ts'
+
+it('greets', () => {
+  expect(hello('world')).toBe('Hello, world')
+})
+`,
+  }),
+}
 
 async function writeJson(path: string, value: unknown): Promise<void> {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`)

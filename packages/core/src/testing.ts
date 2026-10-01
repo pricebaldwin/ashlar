@@ -5,10 +5,13 @@
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { Env } from './env/index.ts'
+import { AshError } from './errors.ts'
 import { realExec, run } from './exec/index.ts'
 import { writeJson } from './files.ts'
 import { packageName } from './identity/index.ts'
-import { createLibrary } from './library/index.ts'
+import { createLibrary, versionLabel } from './library/index.ts'
+import type { Task } from './pipeline/index.ts'
 import { createUniverse, type Universe } from './universe/index.ts'
 
 // Real path, since macOS's tmpdir is a symlink and paths get compared.
@@ -28,6 +31,41 @@ export function hermeticGit(): void {
 }
 
 export const TEST_ENV_ID = '@ashlar/env-test@1.0.0'
+
+export type TestStep = 'build' | 'test'
+
+// An env whose `node` kind runs no tools, so ship and create can be tested
+// without installs. Each step records "<step> <label>" in `seen`, and `fail`
+// can make a step fail by returning a reason.
+export function testEnv(
+  opts: {
+    readonly seen?: string[]
+    readonly fail?: (step: TestStep, label: string) => string | undefined
+  } = {},
+): Env {
+  const step = (name: TestStep): Task => ({
+    name,
+    async run(ctx) {
+      const label = versionLabel(ctx.block)
+      opts.seen?.push(`${name} ${label}`)
+      const reason = opts.fail?.(name, label)
+      if (reason) throw new AshError(reason)
+    },
+  })
+  return {
+    id: TEST_ENV_ID,
+    kinds: {
+      node: {
+        build: [step('build')],
+        test: [step('test')],
+        template: ({ name }) => ({
+          'src/index.ts': `export const name = '${name}'\n`,
+          'src/__tests__/index.test.ts': `// tests ${name}\n`,
+        }),
+      },
+    },
+  }
+}
 
 // A universe with the given libraries, in a fresh temp directory.
 export async function makeUniverse(
