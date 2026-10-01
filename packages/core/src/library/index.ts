@@ -9,9 +9,14 @@ import { join } from 'node:path'
 import { AshError } from '../errors.ts'
 import type { Exec } from '../exec/index.ts'
 import { exists, isRecord, readJson, writeJson } from '../files.ts'
-import { commitPaths } from '../git/index.ts'
+import { commitPaths, unstagePaths } from '../git/index.ts'
 import { isExactVersion, isValidName, packageName } from '../identity/index.ts'
-import type { Universe } from '../universe/index.ts'
+import {
+  pushUniverse,
+  type SyncEvent,
+  syncUniverse,
+  type Universe,
+} from '../universe/index.ts'
 
 export const LIBRARY_FILE = 'ashlar.library.json'
 
@@ -113,17 +118,26 @@ export interface CreateLibraryOptions {
   readonly name: string
   readonly env?: string
   readonly exec: Exec
+  readonly onEvent?: (event: SyncEvent) => void
 }
 
+// Adds the library and commits it, in step with the universe's upstream
+// (spec V8): pulls first, so a library someone else just pushed is seen, and
+// pushes after.
 export async function createLibrary(
   opts: CreateLibraryOptions,
 ): Promise<Library> {
-  const { universe, name } = opts
+  const { name, exec } = opts
   if (!isValidName(name)) {
     throw new AshError(
       `"${name}" is not a valid library name. Use lowercase letters, digits, and dashes.`,
     )
   }
+  const { universe, upstream } = await syncUniverse(opts.universe, {
+    exec,
+    paths: [name],
+    onEvent: opts.onEvent,
+  })
   const dir = join(universe.root, name)
   if (await exists(dir)) {
     throw new AshError(
@@ -132,14 +146,27 @@ export async function createLibrary(
   }
   const config: LibraryConfig = opts.env ? { env: opts.env } : {}
   await mkdir(dir)
+  let commit: string
   try {
     await writeJson(join(dir, LIBRARY_FILE), config)
-    await commitPaths(opts.exec, universe.root, `Add library ${name}`, [name])
+    commit = await commitPaths(exec, universe.root, `Add library ${name}`, [
+      name,
+    ])
   } catch (error) {
-    // Leave nothing behind, so fixing the cause (often git identity) and
-    // rerunning works.
+    // Leave nothing behind, in the index either, so fixing the cause (often
+    // git identity) and rerunning works.
     await rm(dir, { recursive: true, force: true })
+    await unstagePaths(exec, universe.root, [name])
     throw error
+  }
+  try {
+    await pushUniverse(universe, { exec, upstream, onEvent: opts.onEvent })
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new AshError(
+      `created library ${name} as commit ${commit.slice(0, 7)}, but ${reason}\nBring the universe at ${universe.root} up to date (git pull --rebase, then git push).`,
+      { cause: error },
+    )
   }
   return { name, dir, config }
 }

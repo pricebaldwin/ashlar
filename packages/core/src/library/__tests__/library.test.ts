@@ -2,7 +2,12 @@ import { access, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { type Exec, realExec } from '../../exec/index.ts'
-import { makeUniverse, writeVersion } from '../../testing.ts'
+import {
+  addRemote,
+  cloneRemote,
+  makeUniverse,
+  writeVersion,
+} from '../../testing.ts'
 import {
   createLibrary,
   findLibrary,
@@ -58,9 +63,36 @@ describe('libraries', () => {
       createLibrary({ universe, name: 'ui', exec: failingCommit }),
     ).rejects.toThrow('Author identity unknown')
     await expect(access(join(universe.root, 'ui'))).rejects.toThrow()
+    const status = await realExec('git', ['status', '--porcelain'], {
+      cwd: universe.root,
+    })
+    expect(status.stdout).toBe('')
     expect(
       (await createLibrary({ universe, name: 'ui', exec: realExec })).name,
     ).toBe('ui')
+  })
+
+  it('pushes the new library to the upstream', async () => {
+    const universe = await makeUniverse()
+    const remote = await addRemote(universe)
+    await createLibrary({ universe, name: 'ui', exec: realExec })
+    const log = await realExec('git', ['log', '--format=%s', 'main'], {
+      cwd: remote,
+    })
+    expect(log.stdout).toContain('Add library ui')
+  })
+
+  it('pulls first, so a library someone else pushed is seen', async () => {
+    const universe = await makeUniverse()
+    const clone = await cloneRemote(await addRemote(universe))
+    await createLibrary({
+      universe: { ...universe, root: clone },
+      name: 'ui',
+      exec: realExec,
+    })
+    await expect(
+      createLibrary({ universe, name: 'ui', exec: realExec }),
+    ).rejects.toThrow('already exists')
   })
 
   it('refuses a library that already exists', async () => {

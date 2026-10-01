@@ -1,6 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { makeUniverse, tempDir } from '@ashlar/core/testing'
+import { addRemote, makeUniverse, tempDir } from '@ashlar/core/testing'
 import { envDefault } from '@ashlar/env-default'
 import { describe, expect, it } from 'vitest'
 import { runAsh } from '../test-context.ts'
@@ -54,6 +54,18 @@ describe('ash library create', () => {
     )
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain('env @acme/env@9.0.0 is not available')
+  })
+
+  it('pushes to the upstream and says so last', async () => {
+    const universe = await makeUniverse({ scope: '@acme' })
+    await addRemote(universe)
+    const result = await runAsh(['library', 'create', 'ui'], {
+      cwd: universe.root,
+    })
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.trim().split('\n').at(-1)).toBe(
+      'Pushed to origin/main',
+    )
   })
 
   it('fails outside a universe', async () => {
