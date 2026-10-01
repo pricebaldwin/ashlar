@@ -3,6 +3,7 @@
 // publish routine (later ship and the graph). No terminal I/O here; the CLI
 // owns that.
 
+export * from './build/index.ts'
 export * from './env/index.ts'
 export { AshError } from './errors.ts'
 export * from './exec/index.ts'

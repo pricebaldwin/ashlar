@@ -18,6 +18,8 @@ import {
   type Universe,
 } from '../universe/index.ts'
 
+export * from './block-files.ts'
+
 export const LIBRARY_FILE = 'ashlar.library.json'
 
 export interface LibraryConfig {

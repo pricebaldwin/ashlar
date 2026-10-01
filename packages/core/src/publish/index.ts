@@ -3,10 +3,9 @@
 // safe and finishes an earlier failed run. Never assigns versions and never
 // publishes scratch. Spec P1-P6.
 
-import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, relative, sep } from 'node:path'
 import { compare, gt, prerelease } from 'semver'
+import { runIsolated } from '../build/index.ts'
 import { envForVersion, findEnv, findKind, type Env } from '../env/index.ts'
 import { AshError } from '../errors.ts'
 import { run, type Exec } from '../exec/index.ts'
@@ -19,11 +18,7 @@ import {
   listVersions,
   versionLabel,
 } from '../library/index.ts'
-import {
-  type PipelineEvent,
-  runPipeline,
-  type Task,
-} from '../pipeline/index.ts'
+import type { PipelineEvent, Task } from '../pipeline/index.ts'
 import { publishTarget, type Universe } from '../universe/index.ts'
 
 export interface PackageInfo {
@@ -209,22 +204,13 @@ export async function runPublish(
   for (const item of plan.items) {
     opts.onEvent({ type: 'version-start', item })
     const kind = findKind(findEnv(opts.envs, item.envId), item.kind)
-    const workDir = await isolate(item.version.dir)
-    try {
-      await runPipeline(
-        [...kind.build, pushTask(plan.registry, item.tag)],
-        {
-          block: item.version,
-          envId: item.envId,
-          workDir,
-          registries: opts.universe.config.registries,
-          exec: opts.exec,
-        },
-        opts.onEvent,
-      )
-    } finally {
-      await rm(workDir, { recursive: true, force: true })
-    }
+    await runIsolated([...kind.build, pushTask(plan.registry, item.tag)], {
+      block: item.version,
+      envId: item.envId,
+      registries: opts.universe.config.registries,
+      exec: opts.exec,
+      onEvent: opts.onEvent,
+    })
   }
 }
 
@@ -236,22 +222,6 @@ function pushTask(registry: Registry, tag: string): Task {
       ctx.log(`published to ${registry.url} as ${tag}`)
     },
   }
-}
-
-// Copies a version directory somewhere private, leaving out installed
-// packages and a previous build's top-level dist/. Symlinks are copied as
-// they are, not rewritten to point back into the universe.
-async function isolate(dir: string): Promise<string> {
-  const workDir = await mkdtemp(join(tmpdir(), 'ashlar-'))
-  await cp(dir, workDir, {
-    recursive: true,
-    verbatimSymlinks: true,
-    filter: (src) => {
-      const parts = relative(dir, src).split(sep)
-      return parts[0] !== 'dist' && !parts.includes('node_modules')
-    },
-  })
-  return workDir
 }
 
 // Spec P6. A dependency on another missing version in this universe goes
