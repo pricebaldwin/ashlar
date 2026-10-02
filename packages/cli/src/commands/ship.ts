@@ -109,7 +109,12 @@ function report(ctx: AshContext, event: ShipEvent, verified: string[]): void {
           `${m.key}: your change is already in ${m.onto}, so the workspace takes ${m.onto} as its base`,
         )
       }
+      const cascaded = new Set(
+        event.plan.items.filter((i) => i.cascade).map((i) => i.key),
+      )
       for (const b of event.plan.behind) {
+        // A cascaded block gets a more precise note below.
+        if (cascaded.has(b.key)) continue
         write(
           ctx,
           `${b.key}: unchanged since ${b.base}, and the universe has ${b.newest}; ash update brings it there`,

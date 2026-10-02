@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   commitPaths,
@@ -301,6 +301,24 @@ describe('ash ship', () => {
     expect((await ash('update', 'smoke.card')).stdout).toBe(
       'smoke.card: merged your change onto 1.0.1, from 1.0.0\n',
     )
+
+    // An unchanged copy that was already behind gets one note, not two.
+    await rm(block('card'), { recursive: true })
+    await ash('add', 'smoke.card@1.0.0')
+    await writeFile(
+      join(block('hello'), 'src', 'index.ts'),
+      'export const v = 3\n',
+    )
+    const again = await ash('ship')
+    expect(
+      again.stdout
+        .split('\n')
+        .filter(
+          (l) => l.includes('smoke.card in') || l.startsWith('smoke.card:'),
+        ),
+    ).toEqual([
+      'smoke.card in this workspace stays on 1.0.0 while this ship makes 1.0.2; ash update brings it there',
+    ])
   })
 
   it('stops before publishing when the push fails, leaving the workspace as it was', async () => {
