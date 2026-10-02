@@ -62,6 +62,15 @@ ash create node smoke.hello    # writes blocks/smoke/hello/ from the node templa
 ash ship                       # builds and tests in isolation, commits, publishes
 ```
 
+The kind decides how a block is built and tested, and what it may use. The default env offers:
+
+| Kind     | For                                                   | Compile errors                                                         | Tests                              |
+| -------- | ----------------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------- |
+| `node`   | code that runs on Node 24                             | none beyond TypeScript's own                                           | vitest in Node, `src/**/*.test.ts` |
+| `shared` | code that runs anywhere, so any other kind can use it | any Node or browser API, including `process`, `console`, timers, `URL` | vitest in Node, `src/**/*.test.ts` |
+
+Every kind starts at `src/index.ts`, compiles with tsc to ESM and `.d.ts`, and needs at least one test.
+
 `ash ship` copies each new block somewhere private, installs only its declared dependencies plus the env's pinned toolchain (TypeScript and vitest) with `pnpm`, compiles it, and runs its tests. Only when every block passes does it write their version directories into the universe, in one commit; a failing build or test writes nothing. A block with no tests fails. A new block's first version is 0.0.1, or 0.1.0 with `--minor` and 1.0.0 with `--major`. Name blocks or libraries to ship just those (`ash ship smoke.hello`); with none, it ships every new block in the workspace. The workspace then records each block's version as its base, so a second `ash ship` finds nothing to do.
 
 When the universe's publish mode is `on-ship` (the default), ship publishes right after the commit. If publishing fails, the commit stays, and `ash publish` picks up where it stopped.
@@ -101,8 +110,8 @@ Each build installs only the block's declared dependencies plus the env's pinned
 
 ## Layout
 
-| Path                   | What it is                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| `packages/cli`         | `@ashlar/cli`, the `ash` binary                                                                        |
-| `packages/core`        | `@ashlar/core`, the domain logic: the universe, libraries, envs and task pipelines, publish            |
-| `packages/env-default` | `@ashlar/env-default`, the default env (TypeScript, Vite, Vitest, Oxlint, Storybook) and its templates |
+| Path                   | What it is                                                                                                                       |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/cli`         | `@ashlar/cli`, the `ash` binary                                                                                                  |
+| `packages/core`        | `@ashlar/core`, the domain logic: the universe, libraries, envs and task pipelines, publish                                      |
+| `packages/env-default` | `@ashlar/env-default`, the default env: the kinds `ash create` offers, their templates, and the pinned toolchain they build with |

@@ -2,8 +2,8 @@
 // they pass here: the toolchain, the generated config, and the template.
 // Spec E1, K2, B2, B3, U1.
 
-import { access, readdir, writeFile } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { access, readdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join, sep } from 'node:path'
 import { AshError, type Kind, run, type Task } from '@ashlar/core'
 
 export interface TsKindOptions {
@@ -17,6 +17,9 @@ export interface TsKindOptions {
   readonly testSuffixes: readonly string[]
   // Generated before vitest runs, by path. Must include vitest.config.mjs.
   readonly testConfig: Readonly<Record<string, string>>
+  // Fails the compile when the output imports a relative path that is not in
+  // dist/, like a CSS file tsc does not copy. Node predates it (spec E8).
+  readonly checkImports?: boolean
   readonly template: Kind['template']
 }
 
@@ -95,6 +98,9 @@ export function tsKind(opts: TsKindOptions): Kind {
         ['-p', 'tsconfig.json'],
         { cwd: ctx.workDir },
       )
+      if (opts.checkImports) {
+        await checkImports(join(ctx.workDir, 'dist'), block)
+      }
     },
   }
 
@@ -145,6 +151,26 @@ export function tsKind(opts: TsKindOptions): Kind {
     build: [install, compile, manifest],
     test: [test],
     template: opts.template,
+  }
+}
+
+// tsc emits imports as written but copies only what it compiles, so a
+// relative import of anything else, like './button.css', compiles (given a
+// `declare module '*.css'`) and is then missing from the published package.
+const RELATIVE_IMPORT = /\b(?:from|import)\s*\(?\s*["'](\.\.?\/[^"']+)["']/g
+
+async function checkImports(dist: string, block: string): Promise<void> {
+  for (const file of await findFiles(dist, ['.js'])) {
+    const text = await readFile(join(dist, file), 'utf8')
+    for (const [, path] of text.matchAll(RELATIVE_IMPORT)) {
+      try {
+        await access(join(dist, dirname(file), path!))
+      } catch {
+        throw new AshError(
+          `${block} can't import ${path}: only TypeScript is built, so it would be missing from the package`,
+        )
+      }
+    }
   }
 }
 

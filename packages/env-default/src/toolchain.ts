@@ -8,6 +8,9 @@ export const TOOLCHAIN = {
   typescript: '6.0.3',
   '@types/node': '24.19.0',
   vitest: '4.1.11',
+  // vitest takes vite 6 to 8 and would otherwise get the newest. Node does
+  // not install it, so its vite floats until the next env version.
+  vite: '8.3.1',
 } as const
 
 export type ToolName = keyof typeof TOOLCHAIN

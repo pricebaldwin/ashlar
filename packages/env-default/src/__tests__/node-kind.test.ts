@@ -1,18 +1,9 @@
-import { access, cp, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { access, readdir, readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
-import {
-  type Exec,
-  listLibraries,
-  listVersions,
-  realExec,
-  runPipeline,
-  type BlockVersion,
-  type Task,
-} from '@ashlar/core'
-import { makeUniverse, writeVersion } from '@ashlar/core/testing'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import type { Exec } from '@ashlar/core'
+import { describe, expect, it } from 'vitest'
 import { ENV_DEFAULT_ID, envDefault, TOOLCHAIN } from '../index.ts'
+import { buildAndTest, buildOnce } from '../test-build.ts'
 
 describe('envDefault', () => {
   it('has an id that matches its package version', async () => {
@@ -21,51 +12,25 @@ describe('envDefault', () => {
     )
     expect(ENV_DEFAULT_ID).toBe(`${pkg.name}@${pkg.version}`)
   })
+
+  it('offers its kinds', () => {
+    expect(Object.keys(envDefault.kinds)).toEqual(['node', 'shared'])
+  })
 })
 
 const node = envDefault.kinds.node!
-const buildAndTest = [...node.build, ...node.test]
-
-async function buildOnce(
-  files: Readonly<Record<string, string>>,
-  manifest = {},
-  tasks: readonly Task[] = node.build,
-  exec: Exec = realExec,
-) {
-  const universe = await makeUniverse({
-    libraries: ['smoke'],
-    env: ENV_DEFAULT_ID,
-  })
-  await writeVersion(universe, 'smoke', 'hello', '0.0.1', { files, manifest })
-  const [block] = await listVersions(universe, await listLibraries(universe))
-  const workDir = await mkdtemp(join(tmpdir(), 'ashlar-node-kind-'))
-  // Each build installs a node_modules; do not leave them in tmp.
-  onTestFinished(() => rm(workDir, { recursive: true, force: true }))
-  await cp(block!.dir, workDir, { recursive: true })
-  const run = runPipeline(
-    tasks,
-    {
-      block: block as BlockVersion,
-      envId: ENV_DEFAULT_ID,
-      workDir,
-      registries: universe.config.registries,
-      exec,
-    },
-    () => {},
-  )
-  return { run, workDir }
-}
 
 describe('node kind', () => {
   it('compiles in isolation and writes the published manifest', async () => {
     const { run, workDir } = await buildOnce(
+      'node',
       {
         'src/index.ts':
           "import { greeting } from './greeting.ts'\nexport const hello = (n: string): string => `${greeting}, ${n}`\n",
         'src/greeting.ts': "export const greeting = 'Hello'\n",
         'src/__tests__/index.test.ts': 'this is not compiled',
       },
-      { dependencies: {} },
+      { manifest: { dependencies: {} } },
     )
     await run
 
@@ -94,14 +59,14 @@ describe('node kind', () => {
   }, 120_000)
 
   it('fails the compile with what tsc said', async () => {
-    const { run } = await buildOnce({
+    const { run } = await buildOnce('node', {
       'src/index.ts': 'export const n: number = "nope"\n',
     })
     await expect(run).rejects.toThrow(/compile failed:[\s\S]*TS2322/)
   }, 120_000)
 
   it('needs src/index.ts', async () => {
-    const { run } = await buildOnce({ 'src/main.ts': 'export {}\n' })
+    const { run } = await buildOnce('node', { 'src/main.ts': 'export {}\n' })
     await expect(run).rejects.toThrow('needs src/index.ts')
   }, 120_000)
 
@@ -111,7 +76,9 @@ describe('node kind', () => {
       block: 'hello',
       name: '@test/smoke.hello',
     })
-    const { run, workDir } = await buildOnce(files, {}, buildAndTest)
+    const { run, workDir } = await buildOnce('node', files, {
+      tasks: buildAndTest('node'),
+    })
     await run
     const { hello } = await import(join(workDir, 'dist', 'index.js'))
     expect(hello('world')).toBe('Hello, world')
@@ -119,13 +86,13 @@ describe('node kind', () => {
 
   it('fails the test step with what vitest said', async () => {
     const { run } = await buildOnce(
+      'node',
       {
         'src/index.ts': 'export const two = (): number => 3\n',
         'src/__tests__/index.test.ts':
           "import { expect, it } from 'vitest'\nimport { two } from '../index.ts'\nit('adds', () => { expect(two()).toBe(2) })\n",
       },
-      {},
-      buildAndTest,
+      { tasks: buildAndTest('node') },
     )
     await expect(run).rejects.toThrow(/test failed:[\s\S]*expected 3 to be 2/)
   }, 180_000)
@@ -137,10 +104,9 @@ describe('node kind', () => {
       return { code: 0, stdout: '', stderr: '' }
     }
     const { run } = await buildOnce(
+      'node',
       { 'src/index.ts': 'export {}\n' },
-      {},
-      node.test,
-      exec,
+      { tasks: node.test, exec },
     )
     await expect(run).rejects.toThrow(
       'a node block needs at least one test, named src/**/*.test.ts',
@@ -180,17 +146,20 @@ describe('what the node kind writes', () => {
       return { code: 0, stdout: '', stderr: '' }
     }
     const { run, workDir } = await buildOnce(
+      'node',
       {
         'src/index.ts': 'export {}\n',
         'src/__tests__/index.test.ts': '// a test\n',
       },
       {
-        dependencies: { 'left-pad': '1.3.0' },
-        peerDependencies: { zod: '^4.0.0' },
-        devDependencies: { 'fast-check': '4.0.0' },
+        manifest: {
+          dependencies: { 'left-pad': '1.3.0' },
+          peerDependencies: { zod: '^4.0.0' },
+          devDependencies: { 'fast-check': '4.0.0' },
+        },
+        tasks: buildAndTest('node'),
+        exec,
       },
-      buildAndTest,
-      exec,
     )
     await run
     files['published package.json'] = await read(workDir, 'package.json')

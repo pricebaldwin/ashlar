@@ -16,13 +16,16 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 - Ship ships new blocks only. A block that changed since its base stops the whole ship with `not implemented yet` instead of being left out silently (S2). The three-way merge (S5) and the dependents cascade (S3) come next, with `graph`.
 - Ship leaves out step 1 (the fast workspace build): it needs the `.ashlar/harness/` that W3 describes, which nothing generates yet. The isolated build and tests (step 3) are the gate. `--scratch` is not implemented.
 - A new block can't pin another block that is new in the same ship (S7): the isolated install fetches universe pins from the registry, so a pin must already be published. Installing unpublished builds is the problem the cascade has too (open question 19).
-- `env-default` stayed at 0.1.0 when it gained vitest and a test task, because nothing had shipped with it and build output did not change. From now on any change to `NODE_TOOLCHAIN`, a task, or build output is a new env version (E8), or rebuilding an old version changes what it was.
+- `env-default` stayed at 0.1.0 when it gained vitest and a test task, because nothing had shipped with it and build output did not change. It also gained the `shared` kind within 0.1.0: adding a kind leaves every existing kind's toolchain, tasks, and output as they were, so versions recorded against 0.1.0 still rebuild the same (E3, E8). Any change to what an existing kind installs, runs, or writes is a new env version, or rebuilding an old version changes what it was. The test that snapshots every file node writes is the guard. An older `ash` that lacks a kind fails with `has no kind`; it never builds differently.
+- Known gap for the next env version: node does not pin vite, which vitest installs, so node's vite floats. Pinning it inside 0.1.0 would change node's install.
+- `shared` compiles against the language alone (`lib: ES2022`, no `types`), so `process`, `console`, timers, and `URL` are compile errors. That holds only as far as its dependencies' types allow: one that references Node's types brings them back (open question 13).
 
 ## Architecture
 
 - `cli` parses arguments and writes output; logic goes in `core`. Core has no terminal I/O and never imports an env: the CLI passes `this.envs` in (the first is the default for a new universe), and env packages import only from `@ashlar/core`.
 - Workspace packages export raw `.ts` with no build of their own. Only the CLI builds (tsdown inlines them). Don't add a per-package build unless a package is published on its own.
-- The env pins its own toolchain (`NODE_TOOLCHAIN`) and installs it into each isolated build. Nothing comes from this repo's `node_modules`.
+- The env pins its own toolchain (`TOOLCHAIN`, one table for every kind, so kinds agree on versions per E7) and each kind installs its own subset into each isolated build. Nothing comes from this repo's `node_modules`.
+- Every kind is `tsKind` with different options (toolchain, compiler options, test config, template). Node's options are frozen within 0.1.0, so a new need is an option a new kind turns on (like `checkImports`), never a change to what node does.
 - `ENV_DEFAULT_ID` must equal env-default's `package.json` name and version (a test checks it).
 
 ## CLI rules
@@ -61,12 +64,12 @@ Code, tests, help text, and docs use placeholders: scope `@acme` (or `@test`, `@
 
 Before calling a task done, fix any doc your change made wrong, in the same change.
 
-| If you changed | Update |
-| --- | --- |
-| scripts, dependencies, tool versions, or what a fresh clone must do | README getting started and commands |
-| which commands work, or how a spec requirement was met | Status above; `docs/spec.md` if the spec itself changed |
-| workspace packages | README layout table |
-| a deliberate constraint or a road not taken | this file, and README if users see it |
+| If you changed                                                      | Update                                                  |
+| ------------------------------------------------------------------- | ------------------------------------------------------- |
+| scripts, dependencies, tool versions, or what a fresh clone must do | README getting started and commands                     |
+| which commands work, or how a spec requirement was met              | Status above; `docs/spec.md` if the spec itself changed |
+| workspace packages                                                  | README layout table                                     |
+| a deliberate constraint or a road not taken                         | this file, and README if users see it                   |
 
 - Run a command before documenting it.
 - Record deliberate omissions with the reason, or the next agent will undo them.
