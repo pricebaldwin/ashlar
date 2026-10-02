@@ -5,7 +5,7 @@
 // envs it knows. Spec E1-E8, K1-K3, B3.
 
 import { AshError } from '../errors.ts'
-import type { BlockVersion } from '../library/index.ts'
+import type { BlockVersion, LibraryConfig } from '../library/index.ts'
 import type { Task } from '../pipeline/index.ts'
 import type { UniverseConfig } from '../universe/index.ts'
 
@@ -17,6 +17,9 @@ export interface TemplateContext {
 }
 
 export interface Kind {
+  // One line on what a block of this kind is for, shown where `ash create`
+  // offers the kind, so nobody has to remember an env's kinds.
+  readonly description: string
   readonly build: readonly Task[]
   // Runs after build, in the same isolated directory, before a version ships
   // (spec B3). Publish runs build only.
@@ -39,6 +42,19 @@ export function resolveEnv(levels: {
   readonly universe: string
 }): string {
   return levels.block ?? levels.library ?? levels.universe
+}
+
+// Spec E2 for a block that does not exist yet, so has no override of its
+// own: its library's env, or with no library named, the universe's.
+export function newBlockEnv(
+  envs: readonly Env[],
+  universe: UniverseConfig,
+  library?: LibraryConfig,
+): Env {
+  return findEnv(
+    envs,
+    resolveEnv({ library: library?.env, universe: universe.env }),
+  )
 }
 
 // Spec E3: a shipped version builds with the env it recorded. A version

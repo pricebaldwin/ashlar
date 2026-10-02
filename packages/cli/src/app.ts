@@ -10,16 +10,23 @@ import { libraryCreateCommand } from './commands/library.ts'
 import { publishCommand } from './commands/publish.ts'
 import { setupCommand } from './commands/setup.ts'
 import { shipCommand } from './commands/ship.ts'
+import { templateListCommand } from './commands/template.ts'
 import { testCommand } from './commands/test.ts'
 import { updateCommand } from './commands/update.ts'
 
 // The command surface from spec section 7. Each command lives in its own
 // module and delegates to @ashlar/core; this file only wires them together.
-// `library` is a route map, so it can grow subcommands (changing a library's
-// env, for one) without new top-level names.
+// `library` and `template` are route maps, so they can grow subcommands
+// (changing a library's env, creating a template) without new top-level
+// names.
 const libraryRoutes = buildRouteMap({
   routes: { create: libraryCreateCommand },
   docs: { brief: 'Create libraries, the slices of a universe' },
+})
+
+const templateRoutes = buildRouteMap({
+  routes: { list: templateListCommand },
+  docs: { brief: 'See what ash create can write new blocks from' },
 })
 
 export const routes = buildRouteMap({
@@ -28,6 +35,7 @@ export const routes = buildRouteMap({
     config: configCommand,
     library: libraryRoutes,
     init: initCommand,
+    template: templateRoutes,
     create: createCommand,
     add: addCommand,
     install: installCommand,

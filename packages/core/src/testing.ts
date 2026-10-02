@@ -57,6 +57,7 @@ export function testEnv(
     id: TEST_ENV_ID,
     kinds: {
       node: {
+        description: 'Runs no tools',
         build: [step('build')],
         test: [step('test')],
         template: ({ name }) => ({

@@ -6,7 +6,7 @@
 
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
+import { type Env, findKind, newBlockEnv } from '../env/index.ts'
 import { AshError } from '../errors.ts'
 import { exists, isRecord, readJson, writeJson } from '../files.ts'
 import {
@@ -179,13 +179,47 @@ export async function listWorkspaceBlocks(
   return blocks
 }
 
-export interface CreateBlockOptions {
+export interface NewBlockOptions {
   readonly workspace: Workspace
   readonly universe: Universe
   readonly envs: readonly Env[]
-  readonly kind: string
   readonly library: string
   readonly block: string
+}
+
+export interface NewBlock {
+  readonly library: string
+  readonly block: string
+  // library.block
+  readonly key: string
+  readonly dir: string
+  readonly name: string
+  // The env it will resolve to, whose kinds it can be created as.
+  readonly env: Env
+}
+
+// Spec section 6 (Create): the library exists, and the block is in neither
+// the universe nor the workspace yet. Says where the block goes and which env
+// it gets, so `ash create` can check a typed block before it asks the kind.
+export async function checkNewBlock(opts: NewBlockOptions): Promise<NewBlock> {
+  const { workspace, universe, block } = opts
+  const library = await findLibrary(universe, opts.library)
+  const key = blockKey(library.name, block)
+  const shipped = join(library.dir, block)
+  if (await exists(shipped)) {
+    throw new AshError(`${key} already exists in the universe at ${shipped}`)
+  }
+  const dir = blockDir(workspace, library.name, block)
+  if (await exists(dir)) {
+    throw new AshError(`${key} already exists in this workspace at ${dir}`)
+  }
+  const env = newBlockEnv(opts.envs, universe.config, library.config)
+  const name = packageName(universe.config.scope, library.name, block)
+  return { library: library.name, block, key, dir, name, env }
+}
+
+export interface CreateBlockOptions extends NewBlockOptions {
+  readonly kind: string
 }
 
 export interface CreatedBlock {
@@ -200,26 +234,12 @@ export interface CreatedBlock {
 export async function createBlock(
   opts: CreateBlockOptions,
 ): Promise<CreatedBlock> {
-  const { workspace, universe, block } = opts
-  const library = await findLibrary(universe, opts.library)
-  const key = blockKey(library.name, block)
-  const shipped = join(library.dir, block)
-  if (await exists(shipped)) {
-    throw new AshError(`${key} already exists in the universe at ${shipped}`)
-  }
-  const dir = blockDir(workspace, library.name, block)
-  if (await exists(dir)) {
-    throw new AshError(`${key} already exists in this workspace at ${dir}`)
-  }
-  const envId = resolveEnv({
-    library: library.config.env,
-    universe: universe.config.env,
-  })
-  const kind = findKind(findEnv(opts.envs, envId), opts.kind)
-  const name = packageName(universe.config.scope, library.name, block)
+  const { library, block } = opts
+  const { dir, name, env } = await checkNewBlock(opts)
+  const kind = findKind(env, opts.kind)
   try {
     for (const [path, text] of Object.entries(
-      kind.template({ library: library.name, block, name }),
+      kind.template({ library, block, name }),
     )) {
       await mkdir(dirname(join(dir, path)), { recursive: true })
       await writeFile(join(dir, path), text)
@@ -236,7 +256,7 @@ export async function createBlock(
     await rm(dir, { recursive: true, force: true })
     throw error
   }
-  return { dir, name, kind: opts.kind, envId }
+  return { dir, name, kind: opts.kind, envId: env.id }
 }
 
 // Records where blocks came from (spec W6), keeping every other base and

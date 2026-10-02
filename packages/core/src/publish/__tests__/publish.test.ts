@@ -201,6 +201,7 @@ function testEnv(seen: string[] = []): Env {
     id: TEST_ENV_ID,
     kinds: {
       node: {
+        description: 'Records where it was built',
         build: [
           {
             name: 'build',

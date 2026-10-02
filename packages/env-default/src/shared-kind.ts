@@ -11,6 +11,7 @@ import { COMPILER_OPTIONS, tsKind } from './ts-kind.ts'
 
 export const sharedKind = tsKind({
   name: 'shared',
+  description: 'Code that runs anywhere, so any other kind can use it',
   toolchain: toolchain('typescript', 'vitest', 'vite'),
   compilerOptions: { ...COMPILER_OPTIONS, lib: ['ES2022'], types: [] },
   testSuffixes: ['.test.ts'],

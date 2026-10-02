@@ -15,6 +15,7 @@ describe('app', () => {
       'config',
       'library',
       'init',
+      'template',
       'create',
       'add',
       'install',

@@ -16,7 +16,12 @@ export interface TextOptions {
 // by a flag, so a prompt only runs when that flag is missing.
 export interface Prompter {
   text(message: string, opts?: TextOptions): Promise<string>
-  select<T extends string>(message: string, options: readonly T[]): Promise<T>
+  // `hints` says a word more about an option, shown beside it.
+  select<T extends string>(
+    message: string,
+    options: readonly T[],
+    hints?: Readonly<Partial<Record<T, string>>>,
+  ): Promise<T>
   confirm(message: string): Promise<boolean>
   // Something went wrong, but the command carries on and asks again.
   warn(message: string): void
@@ -50,13 +55,13 @@ export const clackPrompter: Prompter = {
       }),
     )
   },
-  async select(message, options) {
+  async select(message, options, hints) {
     // Selected as plain strings: clack's Option type does not resolve for an
     // unconstrained generic.
     const choice = answered<string>(
       await clack.select<string>({
         message,
-        options: options.map((value) => ({ value })),
+        options: options.map((value) => ({ value, hint: hints?.[value] })),
       }),
     )
     return choice as (typeof options)[number]

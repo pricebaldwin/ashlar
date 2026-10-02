@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash create`, `ash ship`, and `ash publish` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash create`, `ash ship`, and `ash publish` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -57,6 +57,7 @@ Blocks are changed in a workspace, any directory outside the universe, and shipp
 ```
 mkdir ~/work && cd ~/work
 ash init                       # writes .ashlar/workspace.json
+ash template list              # the kinds you can create, and what each is for
 ash create node smoke.hello    # writes blocks/smoke/hello/ from the node template
 # edit blocks/smoke/hello/src/, keeping at least one src/**/*.test.ts
 ash ship                       # builds and tests in isolation, commits, publishes
@@ -71,6 +72,8 @@ The kind decides how a block is built and tested, and what it may use. The defau
 | `react-client` | React components for the browser                      | any Node API, and any import of a file that is not TypeScript, like CSS | vitest in jsdom with Testing Library, `src/**/*.test.ts` or `.test.tsx` |
 
 Every kind starts at `src/index.ts`, compiles with tsc to ESM and `.d.ts`, and needs at least one test.
+
+You don't need to remember the kinds. `ash create smoke.hello` asks which kind it is, from a list with what each is for, and plain `ash create` asks for the block too. In a script or CI nothing is asked: a missing kind or block is an error, and the error lists the kinds. A library can set its own env; `ash template list <library>` shows that env's kinds.
 
 A react-client block (`ash create react-client ui.greeting`) is published with `react` and `react-dom` as peer dependencies, at the range the env sets (`^19.3.0`), so an app that uses several gets one React. The env installs React for the build and tests, so a block that declares `react` or `react-dom` itself fails before anything is installed; remove it from the block's `package.json`. tsc builds the components and copies nothing else, so style them with classes (Tailwind, say), inline styles, or CSS-in-JS: a CSS import fails the build with TS2882, or, if a `declare module '*.css'` quiets tsc, with `can't import ./x.css`. A leading `"use client"` is kept as written.
 

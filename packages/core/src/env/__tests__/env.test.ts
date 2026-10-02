@@ -6,6 +6,7 @@ import {
   envForVersion,
   findEnv,
   findKind,
+  newBlockEnv,
   resolveEnv,
 } from '../index.ts'
 
@@ -63,7 +64,9 @@ describe('envForVersion', () => {
 describe('findEnv and findKind', () => {
   const env: Env = {
     id: 'e@1.0.0',
-    kinds: { node: { build: [], test: [], template: () => ({}) } },
+    kinds: {
+      node: { description: 'Node', build: [], test: [], template: () => ({}) },
+    },
   }
 
   it('finds what exists', () => {
@@ -76,5 +79,24 @@ describe('findEnv and findKind', () => {
 
   it('lists the kinds when a kind is missing', () => {
     expect(() => findKind(env, 'react-client')).toThrow('It has: node.')
+  })
+})
+
+describe('newBlockEnv', () => {
+  const env = (id: string): Env => ({ id, kinds: {} })
+  const envs = [env('universe-env@1.0.0'), env('lib-env@1')]
+
+  it("uses the library's env when it sets one, else the universe's", () => {
+    expect(newBlockEnv(envs, universe, { env: 'lib-env@1' }).id).toBe(
+      'lib-env@1',
+    )
+    expect(newBlockEnv(envs, universe, {}).id).toBe('universe-env@1.0.0')
+    expect(newBlockEnv(envs, universe).id).toBe('universe-env@1.0.0')
+  })
+
+  it('fails when this ash does not have that env', () => {
+    expect(() => newBlockEnv(envs, universe, { env: 'other@2' })).toThrow(
+      'env other@2 is not available',
+    )
   })
 })

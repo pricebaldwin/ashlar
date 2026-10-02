@@ -46,11 +46,12 @@ export async function flagOrAsk(
   return answer.trim()
 }
 
-// Turns a check that throws AshError into a prompt check.
+// Turns a check that throws AshError, or rejects with one, into a prompt
+// check.
 export function check(fn: (answer: string) => unknown): Validate {
-  return (answer) => {
+  return async (answer) => {
     try {
-      fn(answer)
+      await fn(answer)
       return undefined
     } catch (error) {
       if (error instanceof AshError) return error.message

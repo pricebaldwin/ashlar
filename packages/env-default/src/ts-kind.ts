@@ -15,6 +15,7 @@ import {
 export interface TsKindOptions {
   // As error messages say it: "a node block needs ...".
   readonly name: string
+  readonly description: Kind['description']
   // Exact versions, installed as devDependencies for the build (E1).
   readonly toolchain: Readonly<Record<string, string>>
   readonly compilerOptions: Readonly<Record<string, unknown>>
@@ -164,6 +165,7 @@ export function tsKind(opts: TsKindOptions): Kind {
   }
 
   return {
+    description: opts.description,
     build: [install, compile, manifest],
     test: [test],
     template: opts.template,

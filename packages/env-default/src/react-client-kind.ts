@@ -12,6 +12,7 @@ import { COMPILER_OPTIONS, tsKind } from './ts-kind.ts'
 
 export const reactClientKind = tsKind({
   name: 'react-client',
+  description: 'React components for the browser',
   toolchain: toolchain(
     'typescript',
     'vitest',

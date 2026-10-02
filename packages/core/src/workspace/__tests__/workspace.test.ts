@@ -1,7 +1,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { listBlockFiles } from '../../library/index.ts'
+import type { Env } from '../../env/index.ts'
+import { realExec } from '../../exec/index.ts'
+import { createLibrary, listBlockFiles } from '../../library/index.ts'
 import {
   makeUniverse,
   TEST_ENV_ID,
@@ -10,6 +12,7 @@ import {
   writeVersion,
 } from '../../testing.ts'
 import {
+  checkNewBlock,
   createBlock,
   initWorkspace,
   listWorkspaceBlocks,
@@ -198,6 +201,42 @@ describe('createBlock', () => {
       version: '0.0.0',
       ashlar: { kind: 'node' },
     })
+  })
+
+  it("uses the env of the block's library when it sets its own", async () => {
+    const { universe, workspace } = await setUp()
+    await createLibrary({
+      universe,
+      name: 'legacy',
+      env: 'other@1.0.0',
+      exec: realExec,
+    })
+    const other: Env = { ...testEnv(), id: 'other@1.0.0' }
+    const envs = [testEnv(), other]
+    const target = await checkNewBlock({
+      workspace,
+      universe,
+      envs,
+      library: 'legacy',
+      block: 'hello',
+    })
+    expect(target).toEqual({
+      library: 'legacy',
+      block: 'hello',
+      key: 'legacy.hello',
+      dir: join(workspace.root, 'blocks', 'legacy', 'hello'),
+      name: '@acme/legacy.hello',
+      env: other,
+    })
+    const created = await createBlock({
+      workspace,
+      universe,
+      envs,
+      kind: 'node',
+      library: 'legacy',
+      block: 'hello',
+    })
+    expect(created.envId).toBe('other@1.0.0')
   })
 
   it('lists the kinds when the kind is unknown', async () => {

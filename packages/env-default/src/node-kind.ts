@@ -12,6 +12,7 @@ export const NODE_TOOLCHAIN = toolchain(
 
 export const nodeKind = tsKind({
   name: 'node',
+  description: 'Code that runs on Node 24',
   toolchain: NODE_TOOLCHAIN,
   compilerOptions: { ...COMPILER_OPTIONS, types: ['node'] },
   testSuffixes: ['.test.ts'],
