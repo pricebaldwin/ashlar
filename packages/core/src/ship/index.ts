@@ -1,18 +1,25 @@
 // Ship: verify, compare against bases, assign versions, three-way merge on
 // collision, create new versions of dependents, and write one commit.
-// So far it ships new blocks only: an unchanged block is skipped, and a
-// changed one stops the ship as not implemented yet (no merge, no cascade).
+// So far it ships new blocks and changes made on a block's newest version:
+// an unchanged block is skipped, and a change that needs a merge, or that
+// other blocks would cascade from, stops the ship as not implemented yet.
 // Spec S1-S7, section 6 (Ship, Ship to scratch).
 
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { join, relative } from 'node:path'
 import { runIsolated } from '../build/index.ts'
 import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
 import { AshError } from '../errors.ts'
 import type { Exec } from '../exec/index.ts'
 import { exists, readJson, writeJson } from '../files.ts'
 import { commitPaths, unstagePaths } from '../git/index.ts'
+import {
+  cascadeOf,
+  type Graph,
+  loadGraph,
+  newestVersion,
+} from '../graph/index.ts'
 import {
   type BlockRef,
   type Bump,
@@ -29,6 +36,7 @@ import {
   type Library,
   parseBlockManifest,
   sameBlockFiles,
+  versionLabel,
 } from '../library/index.ts'
 import type { PipelineEvent } from '../pipeline/index.ts'
 import {
@@ -67,6 +75,11 @@ export interface PlannedBlock {
   readonly manifest: BlockManifest
   // The version directory it becomes, <library>/<block>/<version>/.
   readonly target: string
+  // The version it changes; undefined for a new block (W6).
+  readonly base?: string
+  // What the ship adds to the universe, and removes again if the commit
+  // fails: a new block's whole directory, or a changed block's new version.
+  readonly created: string
 }
 
 export interface ShipPlan {
@@ -118,14 +131,17 @@ export interface PlanShipOptions {
 }
 
 // Works out what to ship without building anything. Fails before anything is
-// built on a changed block (not implemented yet), a new block the universe
-// already has, an env or kind this ash doesn't know, and a pin the isolated
-// build could not install.
+// built on a change that needs a merge or a cascade (not implemented yet), a
+// new block the universe already has, an env or kind this ash doesn't know,
+// and a pin the isolated build could not install.
 export async function planShip(opts: PlanShipOptions): Promise<ShipPlan> {
   const { workspace, universe } = opts
   const blocks = selectBlocks(await listWorkspaceBlocks(workspace), opts.select)
   const items: PlannedBlock[] = []
   const unchanged: string[] = []
+  // Read only once a block has changed, since only a change replaces a
+  // version that others may pin.
+  let graph: Graph | undefined
   for (const b of blocks) {
     const base = workspace.config.bases[b.key]
     if (base === undefined) {
@@ -138,13 +154,14 @@ export async function planShip(opts: PlanShipOptions): Promise<ShipPlan> {
         `${b.key}'s base ${base} is not in the universe at ${baseDir}`,
       )
     }
-    if (!(await sameBlockFiles(b.dir, baseDir))) {
-      throw new AshError(
-        `${b.key} changed since its base ${base}. Shipping a change to an existing block is not implemented yet.`,
-      )
+    if (await sameBlockFiles(b.dir, baseDir)) {
+      unchanged.push(b.key)
+      continue
     }
-    unchanged.push(b.key)
+    graph ??= await loadGraph(universe)
+    items.push(await planChangedBlock(b, base, graph, opts))
   }
+  if (graph) checkDependents(items, graph)
   await checkPins(items, opts)
   return { bump: opts.bump, items, unchanged }
 }
@@ -153,14 +170,55 @@ async function planNewBlock(
   b: WorkspaceBlock,
   opts: PlanShipOptions,
 ): Promise<PlannedBlock> {
-  const { universe } = opts
-  const library = await findLibrary(universe, b.library)
+  const library = await findLibrary(opts.universe, b.library)
   const shipped = join(library.dir, b.block)
   if (await exists(shipped)) {
     throw new AshError(
-      `${b.key} is new in this workspace, but the universe already has it at ${shipped}. Merging with it is not implemented yet.`,
+      `${b.key} is new in this workspace, but the universe already has it at ${shipped}. Rename this one, or \`ash add ${b.key}\` in another workspace to change that one.`,
     )
   }
+  const version = bumpVersion(FIRST_BASE, opts.bump)
+  return planBlock(b, library, version, shipped, opts)
+}
+
+// Spec S4, S5. A change made on the block's newest version ships as a bump
+// from it. A change made on an older one has to merge onto the newest first.
+async function planChangedBlock(
+  b: WorkspaceBlock,
+  base: string,
+  graph: Graph,
+  opts: PlanShipOptions,
+): Promise<PlannedBlock> {
+  const newest = newestVersion(graph, b.key)
+  if (!newest) {
+    throw new AshError(
+      `${b.key} has only prereleases, so a change to it can't ship yet`,
+    )
+  }
+  if (newest.version !== base) {
+    throw new AshError(
+      `${b.key} changed since its base ${base}, but the universe has ${newest.version} now. Merging a change onto a newer version is not implemented yet.`,
+    )
+  }
+  const library = await findLibrary(opts.universe, b.library)
+  const version = bumpVersion(base, opts.bump)
+  const target = join(library.dir, b.block, version)
+  if (await exists(target)) {
+    throw new AshError(`${b.key} already has ${version}, at ${target}`)
+  }
+  return { ...(await planBlock(b, library, version, target, opts)), base }
+}
+
+// The version a workspace block becomes, and what its version directory's
+// package.json says (S6).
+async function planBlock(
+  b: WorkspaceBlock,
+  library: Library,
+  version: string,
+  created: string,
+  opts: PlanShipOptions,
+): Promise<PlannedBlock> {
+  const { universe } = opts
   const file = join(b.dir, 'package.json')
   if (!(await exists(file))) throw new AshError(`${b.dir} has no package.json`)
   const name = packageName(universe.config.scope, b.library, b.block)
@@ -172,7 +230,6 @@ async function planNewBlock(
     universe: universe.config.env,
   })
   findKind(findEnv(opts.envs, envId), kind)
-  const version = bumpVersion(FIRST_BASE, opts.bump)
   // Name and version first, as npm writes them. Any builtWith in the
   // workspace is replaced by the env this version really resolved to (E3).
   const { name: _name, version: _version, ashlar, ...rest } = source
@@ -193,8 +250,26 @@ async function planNewBlock(
     envId,
     kind,
     manifest,
-    target: join(shipped, version),
+    target: join(library.dir, b.block, version),
+    created,
   }
+}
+
+// Spec S2, S3. A new version of a block replaces it for every block whose
+// newest version pins it, and those need new versions too. Until ship makes
+// them, a change other blocks pin stops the ship rather than leaving them
+// behind on the version it replaces.
+function checkDependents(items: readonly PlannedBlock[], graph: Graph): void {
+  const changed = items.filter((item) => item.base !== undefined)
+  const { cascaded } = cascadeOf(
+    graph,
+    changed.map((item) => `${item.manifest.name}@${item.base}`),
+  )
+  if (cascaded.length === 0) return
+  const pinned = changed.map((item) => `${item.key}@${item.base}`).join(', ')
+  throw new AshError(
+    `${pinned} would need new versions of the blocks that depend on it: ${cascaded.map(versionLabel).join(', ')}. Shipping a change other blocks depend on is not implemented yet.`,
+  )
 }
 
 // Spec S7. The isolated build installs universe pins from the registry, so
@@ -206,14 +281,20 @@ async function checkPins(
 ): Promise<void> {
   const { universe, registry } = opts
   const prefix = `${universe.config.scope}/`
-  const shipping = new Set(items.map((i) => i.key))
+  const shipping = new Map(items.map((i) => [i.key, i]))
   for (const item of items) {
     for (const [name, spec] of declaredDeps(item.manifest)) {
       if (!name.startsWith(prefix)) continue
       const key = name.slice(prefix.length)
-      if (shipping.has(key)) {
+      const other = shipping.get(key)
+      if (other && other.base === undefined) {
         throw new AshError(
           `${item.key} pins ${name}, which is new in this ship. Ship ${key} first, then pin the version it gets.`,
+        )
+      }
+      if (other && other.base === spec) {
+        throw new AshError(
+          `${item.key} pins ${name}@${spec}, which this ship replaces with ${other.version}. Moving a pin between blocks in one ship is not implemented yet.`,
         )
       }
       const [library, block] = key.split('.')
@@ -244,16 +325,15 @@ export interface RunShipOptions {
   readonly onEvent: (event: RunShipEvent) => void
 }
 
-// Ships a plan in three phases. First, each block is snapshotted and the
+// Ships a plan in two phases. First, each block is snapshotted and the
 // snapshot is built and tested in isolation (spec B3, S6); any failure writes
 // nothing. Then the snapshots become version directories in one commit (S1,
-// S2); a failed commit leaves nothing behind. Last, the workspace records the
-// new bases and gets each final package.json back, so an unchanged block
-// matches its base exactly (W6).
+// S2); a failed commit leaves nothing behind. The workspace is left as it is
+// until the commit is pushed (recordShipped).
 export async function runShip(
   plan: ShipPlan,
   opts: RunShipOptions,
-): Promise<{ readonly commit: string; readonly workspace: Workspace }> {
+): Promise<{ readonly commit: string }> {
   const { universe, exec } = opts
   const staging = await mkdtemp(join(tmpdir(), 'ashlar-ship-'))
   let commit: string
@@ -279,10 +359,11 @@ export async function runShip(
       })
     }
 
-    // New blocks only, so each <library>/<block>/ is new and is what gets
-    // committed, or removed again.
-    const blockDirs = plan.items.map((item) => dirname(item.target))
-    const paths = blockDirs.map((dir) => relative(universe.root, dir))
+    // Only what this ship creates is committed, or removed again: never an
+    // older version of a changed block.
+    const paths = plan.items.map((item) =>
+      relative(universe.root, item.created),
+    )
     try {
       for (const item of plan.items) {
         await copyBlockFiles(join(staging, item.key), item.target)
@@ -294,8 +375,8 @@ export async function runShip(
         paths,
       )
     } catch (error) {
-      for (const dir of blockDirs) {
-        await rm(dir, { recursive: true, force: true })
+      for (const item of plan.items) {
+        await rm(item.created, { recursive: true, force: true })
       }
       await unstagePaths(exec, universe.root, paths)
       throw error
@@ -304,15 +385,26 @@ export async function runShip(
     await rm(staging, { recursive: true, force: true })
   }
   opts.onEvent({ type: 'committed', commit })
+  return { commit }
+}
 
+// Spec S6, W6. Once the ship's commit is in the universe's upstream, each
+// shipped block's workspace copy gets the package.json its version has, so it
+// matches its base exactly, and the workspace records that base. Not before:
+// a rejected push is redone by dropping the commit and shipping again, and a
+// base recorded for a version that was never pushed would make that ship
+// merge from the wrong place.
+export async function recordShipped(
+  plan: ShipPlan,
+  workspace: Workspace,
+): Promise<Workspace> {
   for (const item of plan.items) {
     await writeJson(join(item.source, 'package.json'), item.manifest)
   }
-  const workspace = await recordBases(
-    opts.workspace,
+  return recordBases(
+    workspace,
     Object.fromEntries(plan.items.map((item) => [item.key, item.version])),
   )
-  return { commit, workspace }
 }
 
 function commitMessage(items: readonly PlannedBlock[]): string {
@@ -376,10 +468,11 @@ export async function ship(opts: ShipOptions): Promise<ShipResult> {
     await pushUniverse(universe, { exec, upstream, onEvent })
   } catch (error) {
     throw new AshError(
-      `${shipped}, but ${reason(error)}\nNothing was published. Bring the universe at ${universe.root} up to date (git pull --rebase, then git push), then run \`ash publish\`.`,
+      `${shipped}, but ${reason(error)}\nNothing was published, and the workspace is as it was. Drop the commit (git reset --keep HEAD~1 in ${universe.root}) and rerun \`ash ship\`, which ships on top of whatever was pushed first.`,
       { cause: error },
     )
   }
+  await recordShipped(plan, opts.workspace)
   if (universe.config.publish !== 'on-ship') return { plan, universe, commit }
 
   try {

@@ -16,7 +16,12 @@ import {
   initWorkspace,
   loadWorkspace,
 } from '../../workspace/index.ts'
-import { planShip, type RunShipEvent, runShip } from '../index.ts'
+import {
+  planShip,
+  recordShipped,
+  type RunShipEvent,
+  runShip,
+} from '../index.ts'
 
 async function setUp(
   opts: { fail?: (step: TestStep, label: string) => string | undefined } = {},
@@ -50,7 +55,7 @@ const git = async (args: string[], cwd: string) =>
   (await realExec('git', args, { cwd })).stdout
 
 describe('runShip', () => {
-  it('verifies every block, then commits them all at once and records bases', async () => {
+  it('verifies every block, then commits them all at once', async () => {
     const { universe, workspace, envs, seen, plan } = await setUp()
     const hello = join(workspace.root, 'blocks', 'smoke', 'hello')
     await writeFile(join(hello, '.npmrc'), 'registry=http://registry.invalid/')
@@ -58,7 +63,8 @@ describe('runShip', () => {
     await writeFile(join(hello, 'node_modules', 'x', 'index.js'), '')
 
     const events: RunShipEvent[] = []
-    const result = await runShip(await plan(), {
+    const planned = await plan()
+    const result = await runShip(planned, {
       workspace,
       universe,
       envs,
@@ -92,14 +98,17 @@ describe('runShip', () => {
       version: '0.0.1',
       ashlar: { kind: 'node', builtWith: TEST_ENV_ID },
     })
-    expect(await readFile(join(hello, 'package.json'), 'utf8')).toBe(shipped)
 
-    expect(result.workspace.config.bases).toEqual({
+    // The workspace waits for the push.
+    expect((await loadWorkspace(workspace.root)).config.bases).toEqual({})
+    const recorded = await recordShipped(planned, workspace)
+    expect(await readFile(join(hello, 'package.json'), 'utf8')).toBe(shipped)
+    expect(recorded.config.bases).toEqual({
       'smoke.hello': '0.0.1',
       'smoke.world': '0.0.1',
     })
     expect((await loadWorkspace(workspace.root)).config.bases).toEqual(
-      result.workspace.config.bases,
+      recorded.config.bases,
     )
   })
 
@@ -112,13 +121,14 @@ describe('runShip', () => {
       registry: fakeRegistry({}),
       bump: 'patch',
     })
-    const { workspace: after } = await runShip(first, {
+    await runShip(first, {
       workspace,
       universe,
       envs,
       exec: realExec,
       onEvent: () => {},
     })
+    const after = await recordShipped(first, workspace)
     const again = await planShip({
       workspace: after,
       universe,
@@ -181,5 +191,90 @@ describe('runShip', () => {
     ).rejects.toThrow()
     expect(await git(['status', '--porcelain'], universe.root)).toBe('')
     expect((await loadWorkspace(workspace.root)).config.bases).toEqual({})
+  })
+
+  describe('a changed block', () => {
+    // Ships hello and world as 0.0.1, then changes hello.
+    async function changed(
+      opts: Parameters<typeof setUp>[0] & { exec?: Exec } = {},
+    ) {
+      const s = await setUp(opts)
+      const first = await s.plan()
+      await runShip(first, { ...s, exec: realExec, onEvent: () => {} })
+      const workspace = await recordShipped(first, s.workspace)
+      const hello = join(workspace.root, 'blocks', 'smoke', 'hello')
+      await writeFile(join(hello, 'src', 'index.ts'), 'export const v = 2\n')
+      const plan = await planShip({
+        workspace,
+        universe: s.universe,
+        envs: s.envs,
+        registry: fakeRegistry({}),
+        bump: 'patch',
+      })
+      const ship = () =>
+        runShip(plan, {
+          workspace,
+          universe: s.universe,
+          envs: s.envs,
+          exec: opts.exec ?? realExec,
+          onEvent: () => {},
+        })
+      return { ...s, workspace, plan, ship }
+    }
+
+    it('commits only its new version, leaving the older one as it was', async () => {
+      const { universe, plan, ship } = await changed()
+      expect(plan.items.map((i) => i.label)).toEqual([
+        '@acme/smoke.hello@0.0.2',
+      ])
+      await ship()
+      expect(
+        await git(
+          ['show', '--name-only', '--format=%s', 'HEAD'],
+          universe.root,
+        ),
+      ).toBe(
+        'Ship @acme/smoke.hello@0.0.2\n\nsmoke/hello/0.0.2/package.json\nsmoke/hello/0.0.2/src/__tests__/index.test.ts\nsmoke/hello/0.0.2/src/index.ts\n',
+      )
+      expect(
+        await readFile(
+          join(universe.root, 'smoke', 'hello', '0.0.2', 'src', 'index.ts'),
+          'utf8',
+        ),
+      ).toBe('export const v = 2\n')
+      expect(await git(['status', '--porcelain'], universe.root)).toBe('')
+    })
+
+    it('keeps the older version when a test fails', async () => {
+      const { universe, ship } = await changed({
+        fail: (step, label) =>
+          step === 'test' && label.endsWith('0.0.2') ? '1 failed' : undefined,
+      })
+      await expect(ship()).rejects.toThrow('test failed: 1 failed')
+      expect(
+        await listBlockFiles(join(universe.root, 'smoke', 'hello')),
+      ).toEqual([
+        '0.0.1/package.json',
+        '0.0.1/src/__tests__/index.test.ts',
+        '0.0.1/src/index.ts',
+      ])
+    })
+
+    it('keeps the older version when the commit fails', async () => {
+      const failingCommit: Exec = async (command, args, opts) =>
+        args.includes('commit') && args.some((a) => a.includes('0.0.2'))
+          ? { code: 1, stdout: '', stderr: 'Author identity unknown' }
+          : realExec(command, args, opts)
+      const { universe, ship } = await changed({ exec: failingCommit })
+      await expect(ship()).rejects.toThrow('Author identity unknown')
+      expect(
+        await listBlockFiles(join(universe.root, 'smoke', 'hello')),
+      ).toEqual([
+        '0.0.1/package.json',
+        '0.0.1/src/__tests__/index.test.ts',
+        '0.0.1/src/index.ts',
+      ])
+      expect(await git(['status', '--porcelain'], universe.root)).toBe('')
+    })
   })
 })

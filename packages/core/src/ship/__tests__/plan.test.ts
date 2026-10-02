@@ -2,7 +2,11 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Env } from '../../env/index.ts'
-import { type BlockRef, parseBlockRef } from '../../identity/index.ts'
+import {
+  type BlockRef,
+  type Bump,
+  parseBlockRef,
+} from '../../identity/index.ts'
 import { copyBlockFiles } from '../../library/index.ts'
 import {
   fakeRegistry,
@@ -154,48 +158,150 @@ describe('planShip', () => {
   })
 
   describe('blocks with a base', () => {
-    async function shipped() {
-      const s = await setUp()
-      const { dir } = await s.create('smoke', 'hello')
-      await copyBlockFiles(
-        dir,
-        join(s.universe.root, 'smoke', 'hello', '0.0.1'),
-      )
-      const workspace: Workspace = await recordBases(s.workspace, {
-        'smoke.hello': '0.0.1',
+    // A workspace block shipped as `version`, the way ship leaves it: the
+    // version directory and the workspace copy match.
+    async function shipped(
+      s: Awaited<ReturnType<typeof setUp>>,
+      block: string,
+      version: string,
+      manifest: Record<string, unknown> = {},
+    ) {
+      const { dir } = await s.create('smoke', block)
+      await editManifest(dir, {
+        version,
+        ...manifest,
+        ashlar: { kind: 'node', builtWith: TEST_ENV_ID },
       })
-      const plan = () =>
+      await copyBlockFiles(dir, join(s.universe.root, 'smoke', block, version))
+      return dir
+    }
+
+    async function shippedHello(version = '1.0.0') {
+      const s = await setUp()
+      const dir = await shipped(s, 'hello', version)
+      const workspace: Workspace = await recordBases(s.workspace, {
+        'smoke.hello': version,
+      })
+      const plan = (bump: Bump = 'patch') =>
         planShip({
           workspace,
           universe: s.universe,
           envs: s.envs,
           registry: fakeRegistry({}),
-          bump: 'patch',
+          bump,
         })
-      return { ...s, dir, plan }
+      const change = () =>
+        writeFile(join(dir, 'src', 'index.ts'), 'export const changed = 1\n')
+      return { ...s, dir, plan, change }
     }
 
     it('skips a block that matches its base', async () => {
-      const { plan } = await shipped()
+      const { plan } = await shippedHello()
       expect(await plan()).toMatchObject({
         items: [],
         unchanged: ['smoke.hello'],
       })
     })
 
-    it('stops the whole ship when a block changed since its base', async () => {
-      const { dir, plan } = await shipped()
-      await writeFile(
-        join(dir, 'src', 'index.ts'),
-        'export const changed = 1\n',
-      )
+    it('plans a change made on the newest version as a bump from it', async () => {
+      const { universe, plan, change } = await shippedHello()
+      await change()
+      const { items, unchanged } = await plan()
+      expect(unchanged).toEqual([])
+      const target = join(universe.root, 'smoke', 'hello', '1.0.1')
+      expect(items).toHaveLength(1)
+      expect(items[0]).toMatchObject({
+        key: 'smoke.hello',
+        label: '@acme/smoke.hello@1.0.1',
+        version: '1.0.1',
+        base: '1.0.0',
+        target,
+        created: target,
+      })
+      expect(items[0]!.manifest).toEqual({
+        name: '@acme/smoke.hello',
+        version: '1.0.1',
+        ashlar: { kind: 'node', builtWith: TEST_ENV_ID },
+      })
+    })
+
+    it.each([
+      ['minor', '1.1.0'],
+      ['major', '2.0.0'],
+    ] as const)('bumps a changed block %s', async (bump, version) => {
+      const { plan, change } = await shippedHello()
+      await change()
+      expect((await plan(bump)).items[0]!.version).toBe(version)
+    })
+
+    it('refuses a change made on an older version, until merging exists', async () => {
+      const { universe, plan, change } = await shippedHello()
+      await writeVersion(universe, 'smoke', 'hello', '1.0.1')
+      await change()
       await expect(plan()).rejects.toThrow(
-        'smoke.hello changed since its base 0.0.1. Shipping a change to an existing block is not implemented yet.',
+        'smoke.hello changed since its base 1.0.0, but the universe has 1.0.1 now. Merging a change onto a newer version is not implemented yet.',
+      )
+    })
+
+    it('refuses a change to a block with only prereleases', async () => {
+      const { plan, change } = await shippedHello('1.0.0-rc.1')
+      await change()
+      await expect(plan()).rejects.toThrow(
+        "smoke.hello has only prereleases, so a change to it can't ship yet",
+      )
+    })
+
+    it('refuses a change other blocks depend on, until the cascade exists', async () => {
+      const { universe, plan, change } = await shippedHello()
+      await writeVersion(universe, 'smoke', 'card', '1.0.0', {
+        manifest: { dependencies: { '@acme/smoke.hello': '1.0.0' } },
+      })
+      await change()
+      await expect(plan()).rejects.toThrow(
+        'smoke.hello@1.0.0 would need new versions of the blocks that depend on it: @acme/smoke.card@1.0.0. Shipping a change other blocks depend on is not implemented yet.',
+      )
+    })
+
+    it('ships a change when its dependents pin an older version', async () => {
+      const { universe, plan, change } = await shippedHello()
+      await writeVersion(universe, 'smoke', 'hello', '0.9.0')
+      await writeVersion(universe, 'smoke', 'card', '1.0.0', {
+        manifest: { dependencies: { '@acme/smoke.hello': '0.9.0' } },
+      })
+      await change()
+      expect((await plan()).items.map((i) => i.label)).toEqual([
+        '@acme/smoke.hello@1.0.1',
+      ])
+    })
+
+    it('refuses a changed block pinning the version a changed one replaces', async () => {
+      const s = await setUp()
+      const hello = await shipped(s, 'hello', '1.0.0')
+      const card = await shipped(s, 'card', '1.0.0', {
+        dependencies: { '@acme/smoke.hello': '1.0.0' },
+      })
+      const workspace = await recordBases(s.workspace, {
+        'smoke.hello': '1.0.0',
+        'smoke.card': '1.0.0',
+      })
+      for (const dir of [hello, card]) {
+        await writeFile(join(dir, 'src', 'index.ts'), 'export const x = 1\n')
+      }
+      await expect(
+        planShip({
+          workspace,
+          universe: s.universe,
+          envs: s.envs,
+          registry: fakeRegistry({ '@acme/smoke.hello': ['1.0.0'] }),
+          bump: 'patch',
+        }),
+      ).rejects.toThrow(
+        'smoke.card pins @acme/smoke.hello@1.0.0, which this ship replaces with 1.0.1. Moving a pin between blocks in one ship is not implemented yet.',
       )
     })
 
     it('ignores what is not a block file', async () => {
-      const { dir, plan } = await shipped()
+      const { dir, plan } = await shippedHello()
       await writeFile(join(dir, '.DS_Store'), '')
       expect((await plan()).unchanged).toEqual(['smoke.hello'])
     })
@@ -229,7 +335,7 @@ describe('planShip', () => {
         bump: 'patch',
       }),
     ).rejects.toThrow(
-      'smoke.hello is new in this workspace, but the universe already has it',
+      'smoke.hello is new in this workspace, but the universe already has it at',
     )
   })
 

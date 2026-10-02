@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash ship`, `ash publish`, and `ash graph` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash ship`, `ash publish`, and `ash graph` work, but ship can't yet merge a change onto a version someone else shipped, or give new versions to the blocks that depend on a changed one. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -81,11 +81,12 @@ A react-client block (`ash create react-client ui.greeting`) is published with `
 
 When the universe's publish mode is `on-ship` (the default), ship publishes right after the commit. If publishing fails, the commit stays, and `ash publish` picks up where it stopped.
 
-If the universe has a git upstream, `ash ship` and `ash library create` pull before they start and push their commit before anything is published. They refuse to run while the universe has uncommitted changes to its config or the libraries they touch, or has diverged from its upstream; reconcile it with git, then rerun. If the push is rejected, nothing is published: run `git pull --rebase` and `git push` in the universe, then `ash publish`.
+If the universe has a git upstream, `ash ship` and `ash library create` pull before they start and push their commit before anything is published. They refuse to run while the universe has uncommitted changes to its config or the libraries they touch, or has diverged from its upstream; reconcile it with git, then rerun. If ship's push is rejected, nothing is published and your workspace is left as it was: drop the commit with `git reset --keep HEAD~1` in the universe and rerun `ash ship`, which ships on top of what was pushed first. (Pulling the commit back in with `git pull --rebase` instead would collide whenever someone else shipped the same version number.) If `ash library create`'s push is rejected, run `git pull --rebase` and `git push` in the universe.
 
 Not supported yet:
 
-- Shipping a change to a block that has already shipped. Ship stops with `not implemented yet` rather than leave the change out.
+- A change made on an older version than the block's newest, because someone shipped it in between. Ship stops with `not implemented yet` rather than drop their change; merging onto the newest version comes next.
+- A change to a block that other blocks depend on. Ship stops rather than leave them pinned to the version it replaces, until it can give them new versions too. `ash graph <block>` shows which blocks those are.
 - A new block that pins another block new in the same ship. Ship the first, then pin the version it got.
 - A pin on a universe block that is not published yet. Ship refuses it before building and says to run `ash publish`.
 
@@ -97,7 +98,7 @@ ash add smoke.hello@0.0.1      # a version of your choice
 ash add smoke                  # the newest version of every block in the library
 ```
 
-`ash add` copies the version from your local copy of the universe exactly as it is, `package.json` included, and records it as the block's base, so `ash ship` finds nothing to do until you change it. It does not fetch, so a block someone else just shipped appears after your next command that pulls. Shipping a change to a block that has shipped is not supported yet.
+`ash add` copies the version from your local copy of the universe exactly as it is, `package.json` included, and records it as the block's base, so `ash ship` finds nothing to do until you change it. It does not fetch, so a block someone else just shipped appears after your next command that pulls. Once changed, `ash ship` makes the next version from it: a patch by default, or `--minor` or `--major`, as with a new block. See the limits above.
 
 ### Templates of your own
 

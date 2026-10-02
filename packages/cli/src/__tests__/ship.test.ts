@@ -149,9 +149,31 @@ describe('ash ship', () => {
     )
   })
 
-  it('stops before publishing when the push fails', async () => {
+  it('ships a change to a block that has shipped, as a bump from its base', async () => {
+    const { opts, ash, published } = await setUp()
+    await ash('create', 'node', 'smoke.hello')
+    await ash('ship')
+    const index = join(opts.cwd, 'blocks', 'smoke', 'hello', 'src', 'index.ts')
+    await writeFile(index, 'export const v = 2\n')
+    const result = await ash('ship', '--minor')
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toContain(
+      `Verifying @acme/smoke.hello@0.1.0 (node, ${TEST_ENV_ID}), changed from 0.0.1\n`,
+    )
+    expect(published).toEqual([
+      '@acme/smoke.hello@0.0.1',
+      '@acme/smoke.hello@0.1.0',
+    ])
+    expect((await ash('ship')).stdout).toBe(
+      'Nothing to ship: every block matches its base.\n',
+    )
+  })
+
+  it('stops before publishing when the push fails, leaving the workspace as it was', async () => {
     const npm = scriptedNpm()
+    let reject = true
     const exec: Exec = async (command, args, o) =>
+      reject &&
       command === 'git' &&
       args[0] === 'push' &&
       !args.includes('--set-upstream')
@@ -161,7 +183,7 @@ describe('ash ship', () => {
             stderr: ' ! [rejected]        HEAD -> main (fetch first)',
           }
         : npm.exec(command, args, o)
-    const { universe, ash, published } = await setUp({ ...npm, exec })
+    const { universe, opts, ash, published } = await setUp({ ...npm, exec })
     await addRemote(universe)
     await ash('create', 'node', 'smoke.hello')
     const result = await ash('ship')
@@ -169,8 +191,22 @@ describe('ash ship', () => {
     expect(result.stderr).toContain('shipped as commit')
     expect(result.stderr).toContain('the push to origin/main failed')
     expect(result.stderr).toContain('[rejected]')
-    expect(result.stderr).toContain('Nothing was published.')
+    expect(result.stderr).toContain(
+      `Nothing was published, and the workspace is as it was. Drop the commit (git reset --keep HEAD~1 in ${universe.root}) and rerun \`ash ship\``,
+    )
     expect(published).toEqual([])
+    const workspace = JSON.parse(
+      await readFile(join(opts.cwd, '.ashlar', 'workspace.json'), 'utf8'),
+    )
+    expect(workspace.bases).toEqual({})
+
+    // Following that advice ships it.
+    await git(['reset', '--keep', 'HEAD~1'], universe.root)
+    reject = false
+    const again = await ash('ship')
+    expect(again.stderr).toBe('')
+    expect(again.exitCode).toBe(0)
+    expect(published).toEqual(['@acme/smoke.hello@0.0.1'])
   })
 
   it('refuses when the universe has diverged from its upstream', async () => {
