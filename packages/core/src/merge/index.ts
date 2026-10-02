@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { AshError } from '../errors.ts'
 import type { Exec } from '../exec/index.ts'
-import { isRecord } from '../files.ts'
+import { exists, isRecord } from '../files.ts'
 import { listBlockFiles } from '../library/index.ts'
 
 export interface MergeOptions {
@@ -36,9 +36,11 @@ export interface MergeResult {
 
 // What the conflict markers say, so a later command can tell whether a
 // conflict ash wrote is still there.
-export function mergeLabels(
-  opts: Pick<MergeOptions, 'key' | 'base' | 'theirs'>,
-) {
+export function mergeLabels(opts: {
+  readonly key: string
+  readonly base: { readonly version: string }
+  readonly theirs: { readonly version: string }
+}) {
   return {
     ours: 'workspace',
     base: `${opts.key}@${opts.base.version} (base)`,
@@ -100,6 +102,52 @@ export async function mergeBlock(opts: MergeOptions): Promise<MergeResult> {
     await rm(work, { recursive: true, force: true })
   }
   return { files, conflicts, sidecars }
+}
+
+// The files of a merge's conflicts still unresolved in a block directory: a
+// line of the markers ash wrote is still there, a binary conflict's sidecar
+// still exists, or package.json does not parse. Deleting a file with
+// conflicts resolves it as deleted.
+export async function conflictsLeft(
+  dir: string,
+  merge: {
+    readonly key: string
+    readonly from: string
+    readonly onto: string
+    readonly files: readonly string[]
+  },
+): Promise<string[]> {
+  const labels = mergeLabels({
+    key: merge.key,
+    base: { version: merge.from },
+    theirs: { version: merge.onto },
+  })
+  const markers = new Set([
+    `<<<<<<< ${labels.ours}`,
+    `||||||| ${labels.base}`,
+    `>>>>>>> ${labels.theirs}`,
+  ])
+  const left: string[] = []
+  for (const path of merge.files) {
+    if (await exists(join(dir, sidecarPath(path, merge.onto)))) {
+      left.push(path)
+      continue
+    }
+    let bytes: Buffer
+    try {
+      bytes = await readFile(join(dir, path))
+    } catch {
+      continue
+    }
+    const text = bytes.toString('utf8')
+    if (
+      text.split(/\r?\n/).some((line) => markers.has(line)) ||
+      (path === 'package.json' && parse(bytes) === undefined)
+    ) {
+      left.push(path)
+    }
+  }
+  return left
 }
 
 // Writes a merge into a block directory: its files, its sidecars, and the

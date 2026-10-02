@@ -57,13 +57,16 @@ describe('runAsh', () => {
   })
 
   it('rejects a missing required positional', async () => {
-    const result = await runAsh(['graph'])
+    const result = await runAsh(['install'])
     expect(result.exitCode).not.toBe(0)
     expect(result.stderr).not.toContain('not implemented yet')
   })
 
   it('accepts optional positionals and repeated blocks', async () => {
-    expect((await runAsh(['update'])).stderr).toContain('not implemented yet')
+    // Parsed, so it runs, and needs a universe.
+    const optional = await runAsh(['graph'])
+    expect(optional.exitCode).toBe(1)
+    expect(optional.stderr).toContain('no universe is set up')
     expect(
       (await runAsh(['ship', 'a.b', 'a.c', '--minor', '--scratch'])).stderr,
     ).toContain('not implemented yet')

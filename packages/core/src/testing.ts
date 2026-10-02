@@ -109,7 +109,7 @@ export async function writeVersion(
   opts: {
     readonly kind?: string
     readonly manifest?: Record<string, unknown>
-    readonly files?: Readonly<Record<string, string>>
+    readonly files?: Readonly<Record<string, string | Uint8Array>>
   } = {},
 ): Promise<string> {
   const dir = join(universe.root, library, block, version)

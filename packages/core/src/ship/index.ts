@@ -38,6 +38,7 @@ import {
   sameBlockFiles,
   versionLabel,
 } from '../library/index.ts'
+import { conflictsLeft } from '../merge/index.ts'
 import type { PipelineEvent } from '../pipeline/index.ts'
 import {
   planPublish,
@@ -55,6 +56,7 @@ import {
 import {
   listWorkspaceBlocks,
   recordBases,
+  recordMerging,
   type Workspace,
   type WorkspaceBlock,
 } from '../workspace/index.ts'
@@ -143,6 +145,15 @@ export async function planShip(opts: PlanShipOptions): Promise<ShipPlan> {
   // version that others may pin.
   let graph: Graph | undefined
   for (const b of blocks) {
+    const merging = workspace.config.merging[b.key]
+    if (merging) {
+      const left = await conflictsLeft(b.dir, { key: b.key, ...merging })
+      if (left.length > 0) {
+        throw new AshError(
+          `${b.key} still has conflicts from merging onto ${merging.onto}, in ${left.join(', ')}. Resolve them, then ship.`,
+        )
+      }
+    }
     const base = workspace.config.bases[b.key]
     if (base === undefined) {
       items.push(await planNewBlock(b, opts))
@@ -401,10 +412,19 @@ export async function recordShipped(
   for (const item of plan.items) {
     await writeJson(join(item.source, 'package.json'), item.manifest)
   }
-  return recordBases(
+  const resolved = plan.items.filter(
+    (item) => workspace.config.merging[item.key],
+  )
+  const recorded = await recordBases(
     workspace,
     Object.fromEntries(plan.items.map((item) => [item.key, item.version])),
   )
+  return resolved.length === 0
+    ? recorded
+    : recordMerging(
+        recorded,
+        Object.fromEntries(resolved.map((item) => [item.key, undefined])),
+      )
 }
 
 function commitMessage(items: readonly PlannedBlock[]): string {

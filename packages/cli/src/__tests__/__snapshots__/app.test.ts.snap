@@ -216,15 +216,15 @@ FLAGS
 
 exports[`app > keeps the documented surface stable > ash update 1`] = `
 "USAGE
-  ash update [<block>]
+  ash update <block>...
   ash update --help
 
-Pull newer universe or scratch versions into the workspace
+Bring blocks onto their newest versions, merging changes made since their bases
 
 FLAGS
   -h --help  Print help information and exit
 
 ARGUMENTS
-  [block]  Block to update (library.block), all by default
+  block...  Blocks (library.block) or libraries to update, every block by default
 "
 `;

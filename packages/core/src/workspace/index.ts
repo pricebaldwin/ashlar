@@ -36,6 +36,18 @@ export interface WorkspaceConfig {
   readonly scope: string
   // library.block to the universe version it came from (spec W6).
   readonly bases: Readonly<Record<string, string>>
+  // Blocks a merge left conflicts in (S5), by library.block. Ship refuses
+  // them until the conflicts are gone. Absent from the file when empty.
+  readonly merging: Readonly<Record<string, Merging>>
+}
+
+export interface Merging {
+  // The base the workspace's change was made on, and the newest version it
+  // was merged onto, which is the block's base now.
+  readonly from: string
+  readonly onto: string
+  // The files left with conflicts, relative to the block.
+  readonly files: readonly string[]
 }
 
 export interface Workspace {
@@ -76,7 +88,30 @@ export function parseWorkspaceConfig(
       throw bad(`"bases": ${key} must name an exact version, like 1.0.0`)
     }
   }
-  return { scope, bases: bases as Record<string, string> }
+  const merging = raw.merging ?? {}
+  if (!isRecord(merging)) {
+    throw bad('"merging" must map library.block to a merge')
+  }
+  for (const [key, entry] of Object.entries(merging)) {
+    const version = (v: unknown) => typeof v === 'string' && isExactVersion(v)
+    if (
+      !KEY.test(key) ||
+      !isRecord(entry) ||
+      !version(entry.from) ||
+      !version(entry.onto) ||
+      !Array.isArray(entry.files) ||
+      !entry.files.every((f) => typeof f === 'string')
+    ) {
+      throw bad(
+        `"merging": ${key} must give "from" and "onto" versions and the "files" left with conflicts`,
+      )
+    }
+  }
+  return {
+    scope,
+    bases: bases as Record<string, string>,
+    merging: merging as Record<string, Merging>,
+  }
 }
 
 // The nearest directory at or above `start` holding .ashlar/workspace.json.
@@ -150,13 +185,13 @@ export async function initWorkspace(opts: {
       `${dir} already has a ${BLOCKS_DIR}/ directory, which is where a workspace keeps its blocks. Use another directory.`,
     )
   }
-  const config: WorkspaceConfig = {
-    scope: opts.universe.config.scope,
-    bases: {},
-  }
+  const scope = opts.universe.config.scope
   await mkdir(join(dir, WORKSPACE_DIR), { recursive: true })
-  await writeJson(workspaceFile(dir), config)
-  return { workspace: { root: dir, config }, created: true }
+  await writeJson(workspaceFile(dir), { scope, bases: {} })
+  return {
+    workspace: { root: dir, config: { scope, bases: {}, merging: {} } },
+    created: true,
+  }
 }
 
 export interface WorkspaceBlock {
@@ -416,6 +451,34 @@ export async function recordBases(
   )
   await writeJson(file, { ...(raw as object), bases: sorted })
   return { root: workspace.root, config: { ...current, bases: sorted } }
+}
+
+// Records blocks a merge left conflicts in, or with undefined, that their
+// conflicts are gone (S5). Keeps every other key, and leaves "merging" out
+// of the file once nothing is left in it.
+export async function recordMerging(
+  workspace: Workspace,
+  entries: Readonly<Record<string, Merging | undefined>>,
+): Promise<Workspace> {
+  const file = workspaceFile(workspace.root)
+  const raw = await readJson(file)
+  const current = parseWorkspaceConfig(raw, file)
+  const merged: Record<string, Merging> = { ...current.merging }
+  for (const [key, entry] of Object.entries(entries)) {
+    if (entry) merged[key] = entry
+    else delete merged[key]
+  }
+  const merging = Object.fromEntries(
+    Object.keys(merged)
+      .sort()
+      .map((key) => [key, merged[key]!]),
+  )
+  const { merging: _old, ...rest } = raw as Record<string, unknown>
+  await writeJson(
+    file,
+    Object.keys(merging).length > 0 ? { ...rest, merging } : rest,
+  )
+  return { root: workspace.root, config: { ...current, merging } }
 }
 
 async function subdirectories(dir: string): Promise<string[]> {
