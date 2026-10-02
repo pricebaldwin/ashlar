@@ -1,10 +1,16 @@
 // A kind built with tsc and tested with vitest. The kinds differ only in what
-// they pass here: the toolchain, the generated config, and the template.
-// Spec E1, K2, B2, B3, U1.
+// they pass here: the toolchain, the generated config, the peers they
+// publish, and the template. Spec E1, K2, B2, B3, U1, D2.
 
 import { access, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
-import { AshError, type Kind, run, type Task } from '@ashlar/core'
+import {
+  AshError,
+  type BlockManifest,
+  type Kind,
+  run,
+  type Task,
+} from '@ashlar/core'
 
 export interface TsKindOptions {
   // As error messages say it: "a node block needs ...".
@@ -17,6 +23,9 @@ export interface TsKindOptions {
   readonly testSuffixes: readonly string[]
   // Generated before vitest runs, by path. Must include vitest.config.mjs.
   readonly testConfig: Readonly<Record<string, string>>
+  // Published as peerDependencies. The env provides them, so every block of
+  // the kind agrees on them (E7) and a block may not declare them itself.
+  readonly peers?: Readonly<Record<string, string>>
   // Fails the compile when the output imports a relative path that is not in
   // dist/, like a CSS file tsc does not copy. Node predates it (spec E8).
   readonly checkImports?: boolean
@@ -48,6 +57,7 @@ export function tsKind(opts: TsKindOptions): Kind {
   const install: Task = {
     name: 'install',
     async run(ctx) {
+      if (opts.peers) refuseProvided(ctx.block.manifest, opts.peers, block)
       const npmrc = Object.entries(ctx.registries)
         .map(([scope, url]) => `${scope}:registry=${url}\n`)
         .join('')
@@ -128,13 +138,19 @@ export function tsKind(opts: TsKindOptions): Kind {
   }
 
   // Writes the manifest that gets published: the block's own, plus the output
-  // layout this kind produces and the env it was built with (spec E3). The
-  // toolchain added for the install is left out.
+  // layout this kind produces, its peers, and the env it was built with (spec
+  // E3). The toolchain added for the install is left out.
   const manifest: Task = {
     name: 'manifest',
     async run(ctx) {
       await writeJson(join(ctx.workDir, 'package.json'), {
         ...ctx.block.manifest,
+        ...(opts.peers && {
+          peerDependencies: {
+            ...ctx.block.manifest.peerDependencies,
+            ...opts.peers,
+          },
+        }),
         type: 'module',
         main: './dist/index.js',
         types: './dist/index.d.ts',
@@ -151,6 +167,27 @@ export function tsKind(opts: TsKindOptions): Kind {
     build: [install, compile, manifest],
     test: [test],
     template: opts.template,
+  }
+}
+
+// A second copy of a peer like React in one app is what D2 rules out, so the
+// env's peers are its alone to declare.
+function refuseProvided(
+  manifest: BlockManifest,
+  peers: Readonly<Record<string, string>>,
+  block: string,
+): void {
+  const declared = [
+    manifest.dependencies,
+    manifest.peerDependencies,
+    manifest.devDependencies,
+  ].flatMap((deps) => Object.keys(deps ?? {}))
+  const names = Object.keys(peers)
+  const found = names.filter((name) => declared.includes(name))
+  if (found.length > 0) {
+    throw new AshError(
+      `${block} gets ${names.join(' and ')} from its env; remove ${found.join(' and ')} from its package.json`,
+    )
   }
 }
 

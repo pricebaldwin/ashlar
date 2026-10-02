@@ -14,7 +14,11 @@ describe('envDefault', () => {
   })
 
   it('offers its kinds', () => {
-    expect(Object.keys(envDefault.kinds)).toEqual(['node', 'shared'])
+    expect(Object.keys(envDefault.kinds)).toEqual([
+      'node',
+      'shared',
+      'react-client',
+    ])
   })
 })
 

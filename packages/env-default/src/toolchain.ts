@@ -11,6 +11,16 @@ export const TOOLCHAIN = {
   // vitest takes vite 6 to 8 and would otherwise get the newest. Node does
   // not install it, so its vite floats until the next env version.
   vite: '8.3.1',
+  react: '19.3.0',
+  'react-dom': '19.3.0',
+  // React ships no types of its own.
+  '@types/react': '19.3.0',
+  '@types/react-dom': '19.3.0',
+  // What vitest 4 is built against. jsdom 28 and later break its Blob
+  // handling, which only vitest 5 fixes.
+  jsdom: '27.4.0',
+  '@testing-library/react': '16.3.3',
+  '@testing-library/dom': '10.4.2',
 } as const
 
 export type ToolName = keyof typeof TOOLCHAIN
