@@ -2,12 +2,23 @@
 // path segment starting with "." (tool state, or an .npmrc or .gitignore that
 // would change what gets installed or committed), any node_modules, and a
 // top-level dist/ from a build. Symlinks are refused, so a block can't reach
-// outside itself (U2). Ship snapshots, copies, and compares blocks by this
-// set. Spec S6.
+// outside itself (U2), and so are pnpm's settings, so it can't change how it
+// installs (E1). Ship snapshots, copies, and compares blocks by this set.
+// Spec S6.
 
 import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { AshError } from '../errors.ts'
+
+// pnpm reads its settings, overrides included, from this file at the top of
+// the directory it installs in.
+export const PNPM_SETTINGS_FILE = 'pnpm-workspace.yaml'
+
+export function refusePnpmSettings(path: string): never {
+  throw new AshError(
+    `${path}: a block can't carry pnpm settings. Its env decides how it installs.`,
+  )
+}
 
 export function isBlockFile(rel: string): boolean {
   const parts = rel.split(sep)
@@ -25,6 +36,7 @@ export async function listBlockFiles(dir: string): Promise<string[]> {
     for (const entry of entries) {
       const path = rel ? join(rel, entry.name) : entry.name
       if (!isBlockFile(path)) continue
+      if (path === PNPM_SETTINGS_FILE) refusePnpmSettings(join(dir, path))
       if (entry.isSymbolicLink()) {
         throw new AshError(
           `${join(dir, path)} is a symlink. A block's files must be its own.`,

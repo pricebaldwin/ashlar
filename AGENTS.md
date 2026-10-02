@@ -50,8 +50,9 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 - Never commit with a guessed identity: commits and `readGitIdentity` pass `-c user.useConfigOnly=true`. Setup sets a missing identity on the universe repo only, never globally.
 - Never read or write registry credentials; publishing goes through the npm CLI. Reject registry URLs containing a user or password (they get committed). Every npm call passes `--<scope>:registry=<url>` as well as `--registry`, or a user-level scope registry wins.
 - No lifecycle script ever runs: manifests may not declare `scripts`, and both install and `npm publish` pass `--ignore-scripts`.
+- A block never decides how it installs. The env's install spreads the manifest into `package.json`, so `parseBlockManifest` refuses `pnpm`, `resolutions`, `overrides`, `packageManager`, and `devEngines`, which pnpm acts on, and a block's top-level `pnpm-workspace.yaml` is refused in `block-files.ts` and again by `isolate()`. Without this a block could override its own toolchain (E1).
 - Commands that commit to the universe call `syncUniverse` first and `pushUniverse` after the commit (V8). The dirty check counts tracked files only, so an untracked `.DS_Store` never blocks a ship. When a commit fails, remove what was written and call `unstagePaths`: `git add` has already staged it, and a leftover staged file makes the next run's dirty check refuse.
-- What a block is made of is `block-files.ts`: everything but dot paths, `node_modules`, and a top-level `dist/`; symlinks are refused (S6). Ship verifies and commits the same snapshot, and compares a block with its base by this set.
+- What a block is made of is `block-files.ts`: everything but dot paths, `node_modules`, and a top-level `dist/`; symlinks and a top-level `pnpm-workspace.yaml` are refused (S6). Ship verifies and commits the same snapshot, and compares a block with its base by this set.
 
 ## TypeScript and tests
 

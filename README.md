@@ -110,7 +110,7 @@ ash publish             # builds each missing version in a temp copy and pushes 
 ash publish smoke       # only the smoke library
 ```
 
-Each build installs only the block's declared dependencies plus the env's pinned toolchain, using `pnpm`, so `pnpm` must be on your PATH. No lifecycle script runs, and a block's `package.json` may not declare `scripts` at all. A block whose dependencies are other blocks in the universe pins them exactly (`"@acme/smoke.hello": "0.0.1"`), and publish pushes them first.
+Each build installs only the block's declared dependencies plus the env's pinned toolchain, using `pnpm`, so `pnpm` must be on your PATH. No lifecycle script runs, and a block's `package.json` may not declare `scripts` at all, nor anything that changes how it installs (`pnpm`, `resolutions`, `overrides`, `packageManager`, `devEngines`); a `pnpm-workspace.yaml` at the top of a block is refused too. A block whose dependencies are other blocks in the universe pins them exactly (`"@acme/smoke.hello": "0.0.1"`), and publish pushes them first.
 
 ## Commands
 

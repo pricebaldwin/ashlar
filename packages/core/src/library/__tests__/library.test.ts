@@ -179,6 +179,27 @@ describe('listVersions', () => {
     ).rejects.toThrow('"scripts" is not allowed')
   })
 
+  it.each([
+    ['pnpm', { overrides: { react: '18.0.0' } }],
+    ['resolutions', { react: '18.0.0' }],
+    ['overrides', { react: '18.0.0' }],
+    ['packageManager', 'pnpm@9.0.0'],
+    ['devEngines', { runtime: { name: 'node', version: '20.0.0' } }],
+  ])(
+    'rejects "%s", which would change how the block installs',
+    async (field, value) => {
+      const universe = await makeUniverse({ libraries: ['ui'] })
+      await writeVersion(universe, 'ui', 'button', '1.0.0', {
+        manifest: { [field]: value },
+      })
+      await expect(
+        listVersions(universe, await listLibraries(universe)),
+      ).rejects.toThrow(
+        `"${field}" is not allowed: the env decides how a block installs`,
+      )
+    },
+  )
+
   it('requires exact pins on blocks in the same universe, not on others', async () => {
     const universe = await makeUniverse({ libraries: ['ui'] })
     await writeVersion(universe, 'ui', 'card', '1.0.0', {

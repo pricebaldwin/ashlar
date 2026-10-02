@@ -46,6 +46,22 @@ describe('block files', () => {
     )
   })
 
+  it('refuses pnpm settings at the top of a block, not deeper', async () => {
+    const dir = await writeFiles(await tempDir(), {
+      'src/index.ts': '',
+      'pnpm-workspace.yaml': 'overrides: {}',
+    })
+    await expect(listBlockFiles(dir)).rejects.toThrow(
+      "pnpm-workspace.yaml: a block can't carry pnpm settings. Its env decides how it installs.",
+    )
+    const nested = await writeFiles(await tempDir(), {
+      'fixtures/pnpm-workspace.yaml': 'packages: []',
+    })
+    expect(await listBlockFiles(nested)).toEqual([
+      'fixtures/pnpm-workspace.yaml',
+    ])
+  })
+
   it('copies only block files', async () => {
     const from = await writeFiles(await tempDir(), {
       'src/index.ts': 'export {}',

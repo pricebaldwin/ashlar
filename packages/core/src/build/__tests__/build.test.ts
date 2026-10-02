@@ -66,4 +66,26 @@ describe('runIsolated', () => {
     ).rejects.toThrow('@test/ui.button@1.0.0: test failed: 1 test failed')
     await expect(access(workDir)).rejects.toThrow()
   })
+
+  it('refuses a version directory carrying pnpm settings, running nothing', async () => {
+    const { universe, block } = await oneVersion()
+    await writeFile(join(block.dir, 'pnpm-workspace.yaml'), 'overrides: {}')
+    const ran: string[] = []
+    const look: Task = {
+      name: 'look',
+      async run() {
+        ran.push('look')
+      },
+    }
+    await expect(
+      runIsolated([look], {
+        block,
+        envId: 'e@1.0.0',
+        registries: universe.config.registries,
+        exec: realExec,
+        onEvent: () => {},
+      }),
+    ).rejects.toThrow("a block can't carry pnpm settings")
+    expect(ran).toEqual([])
+  })
 })

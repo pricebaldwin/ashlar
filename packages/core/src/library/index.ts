@@ -232,6 +232,13 @@ export function parseBlockManifest(
       '"scripts" is not allowed: the env builds blocks, and a block\'s own lifecycle scripts never run',
     )
   }
+  for (const field of INSTALL_FIELDS) {
+    if (raw[field] !== undefined) {
+      throw bad(
+        `"${field}" is not allowed: the env decides how a block installs`,
+      )
+    }
+  }
   const scope = expected.name.split('/')[0]
   for (const field of ['dependencies', 'peerDependencies', 'devDependencies']) {
     const deps = raw[field]
@@ -263,6 +270,17 @@ export function parseBlockManifest(
   }
   return raw as unknown as BlockManifest
 }
+
+// The env's install spreads a block's manifest into package.json, and pnpm
+// acts on these: overrides, or which pnpm or Node runs the install. A block
+// that set them would choose its own toolchain (spec E1, B2).
+const INSTALL_FIELDS = [
+  'pnpm',
+  'resolutions',
+  'overrides',
+  'packageManager',
+  'devEngines',
+]
 
 function isStringRecord(value: unknown): boolean {
   return (

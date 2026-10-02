@@ -7,7 +7,12 @@ import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import type { Exec } from '../exec/index.ts'
-import type { BlockVersion } from '../library/index.ts'
+import { exists } from '../files.ts'
+import {
+  type BlockVersion,
+  PNPM_SETTINGS_FILE,
+  refusePnpmSettings,
+} from '../library/index.ts'
 import {
   type PipelineEvent,
   runPipeline,
@@ -48,8 +53,12 @@ export async function runIsolated(
 
 // Copies a version directory somewhere private, leaving out installed
 // packages and a previous build's top-level dist/. Symlinks are copied as
-// they are, not rewritten to point back into the universe.
+// they are, not rewritten to point back into the universe. Ship never writes
+// pnpm settings into a version directory, so one placed there by hand is
+// refused before it can change the install.
 export async function isolate(dir: string): Promise<string> {
+  const settings = join(dir, PNPM_SETTINGS_FILE)
+  if (await exists(settings)) refusePnpmSettings(settings)
   const workDir = await mkdtemp(join(tmpdir(), 'ashlar-'))
   await cp(dir, workDir, {
     recursive: true,
