@@ -55,9 +55,16 @@ import {
   planPublish,
   type PublishEvent,
   type PublishPlan,
+  publishOrder,
   type Registry,
   runPublish,
 } from '../publish/index.ts'
+import {
+  createStage,
+  packTask,
+  removeStage,
+  serveStage,
+} from '../stage/index.ts'
 import {
   pushUniverse,
   type SyncEvent,
@@ -238,7 +245,22 @@ export async function planShip(opts: PlanShipOptions): Promise<ShipPlan> {
   if (conflicts.length > 0) return { ...plan, items: [] }
   if (graph) checkDependents(items, graph)
   await checkPins(items, opts)
-  return plan
+  return { ...plan, items: shipOrder(items) }
+}
+
+// Dependencies first, the order publish pushes in (P6): a block that pins
+// another in the ship is verified after it, so it can install that build
+// (S7). Otherwise by name, as the workspace lists them. A cycle fails.
+function shipOrder(items: readonly PlannedBlock[]): PlannedBlock[] {
+  const byLabel = new Map(items.map((item) => [item.label, item]))
+  const versions = items.map((item) => ({
+    library: item.library,
+    block: item.block,
+    version: item.version,
+    dir: item.target,
+    manifest: item.manifest,
+  }))
+  return publishOrder(versions).map((v) => byLabel.get(versionLabel(v))!)
 }
 
 async function planNewBlock(
@@ -404,8 +426,9 @@ function checkDependents(items: readonly PlannedBlock[], graph: Graph): void {
 }
 
 // Spec S7. The isolated build installs universe pins from the registry, so
-// each must be in the universe and already published. A pin on a block that
-// is new in this same ship can't be either yet.
+// each must be in the universe and already published, unless it is the
+// version another block in this ship gets: that one installs from the build
+// the ship verified first (open question 19).
 async function checkPins(
   items: readonly PlannedBlock[],
   opts: PlanShipOptions,
@@ -418,9 +441,10 @@ async function checkPins(
       if (!name.startsWith(prefix)) continue
       const key = name.slice(prefix.length)
       const other = shipping.get(key)
+      if (other?.version === spec) continue
       if (other && other.base === undefined) {
         throw new AshError(
-          `${item.key} pins ${name}, which is new in this ship. Ship ${key} first, then pin the version it gets.`,
+          `${item.key} pins ${name}@${spec}, but ${key} is new in this ship and gets ${other.version}. Pin that version.`,
         )
       }
       if (other && replacedVersion(other) === spec) {
@@ -453,20 +477,32 @@ export interface RunShipOptions {
   readonly universe: Universe
   readonly envs: readonly Env[]
   readonly exec: Exec
+  // The universe's registry, which a block pinning another in the ship
+  // installs the rest of the scope from (S7).
+  readonly registry: Registry
   readonly onEvent: (event: RunShipEvent) => void
 }
 
 // Ships a plan in two phases. First, each block is snapshotted and the
-// snapshot is built and tested in isolation (spec B3, S6); any failure writes
-// nothing. Then the snapshots become version directories in one commit (S1,
-// S2); a failed commit leaves nothing behind. The workspace is left as it is
-// until the commit is pushed (recordShipped).
+// snapshot is built and tested in isolation (spec B3, S6), dependencies
+// first; any failure writes nothing. A build another block in the ship pins
+// is packed once it passes, and that block installs it through the stage,
+// since it is not published yet (S7). Then the snapshots become version
+// directories in one commit (S1, S2); a failed commit leaves nothing behind.
+// The workspace is left as it is until the commit is pushed (recordShipped).
 export async function runShip(
   plan: ShipPlan,
   opts: RunShipOptions,
 ): Promise<{ readonly commit: string }> {
   const { universe, exec } = opts
+  const { scope, registries } = universe.config
+  const pinned = new Set(
+    plan.items.flatMap((item) =>
+      declaredDeps(item.manifest).map(([name, spec]) => `${name}@${spec}`),
+    ),
+  )
   const staging = await mkdtemp(join(tmpdir(), 'ashlar-ship-'))
+  const stage = await createStage()
   let commit: string
   try {
     for (const item of plan.items) {
@@ -476,8 +512,15 @@ export async function runShip(
       await writeJson(join(dir, 'package.json'), item.manifest)
       opts.onEvent({ type: 'verify-start', item })
       const kind = findKind(findEnv(opts.envs, item.envId), item.kind)
+      const pack = pinned.has(item.label) ? [packTask(stage)] : []
+      const served = await serveStage({
+        stage,
+        scope,
+        manifest: item.manifest,
+        registry: opts.registry,
+      })
       try {
-        await runIsolated([...kind.build, ...kind.test], {
+        await runIsolated([...kind.build, ...kind.test, ...pack], {
           block: {
             library: item.library,
             block: item.block,
@@ -486,7 +529,9 @@ export async function runShip(
             manifest: item.manifest,
           },
           envId: item.envId,
-          registries: universe.config.registries,
+          registries: served
+            ? { ...registries, [scope]: served.url }
+            : registries,
           exec,
           onEvent: opts.onEvent,
         })
@@ -497,6 +542,8 @@ export async function runShip(
           `${reason(error)}\nThat is your change to ${item.key} merged onto ${item.merged.onto}. Run \`ash update ${item.key}\` to bring the merge into your workspace, fix it there, then ship.`,
           { cause: error },
         )
+      } finally {
+        await served?.close()
       }
     }
 
@@ -524,6 +571,7 @@ export async function runShip(
     }
   } finally {
     await rm(staging, { recursive: true, force: true })
+    await removeStage(stage)
   }
   opts.onEvent({ type: 'committed', commit })
   return { commit }
@@ -637,7 +685,7 @@ export async function ship(opts: ShipOptions): Promise<ShipResult> {
     return { plan, universe }
   }
 
-  const { commit } = await runShip(plan, { ...opts, universe })
+  const { commit } = await runShip(plan, { ...opts, universe, registry })
   const shipped = `shipped as commit ${commit.slice(0, 7)}`
   try {
     await pushUniverse(universe, { exec, upstream, onEvent })

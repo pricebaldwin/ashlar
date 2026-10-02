@@ -381,4 +381,58 @@ describe('ash ship against a registry', () => {
       'Nothing to ship: every block matches its base.\n',
     )
   }, 300_000)
+
+  it('ships blocks that pin each other in one ship, each built against the one before', async () => {
+    const universe = await makeUniverse({
+      scope: TEST_SCOPE,
+      registry: registry.url,
+      env: ENV_DEFAULT_ID,
+      libraries: ['chain'],
+    })
+    const configDir = await tempDir()
+    await updateUserConfig(configDir, { universe: universe.root })
+    const cwd = await tempDir()
+    const ash = (...argv: string[]) => runAsh(argv, { cwd, configDir })
+    expect((await ash('init')).exitCode).toBe(0)
+    const name = (b: string) => `${TEST_SCOPE}/chain.${b}`
+    const write = async (block: string, pins: string[], source: string) => {
+      expect((await ash('create', 'node', `chain.${block}`)).exitCode).toBe(0)
+      const dir = join(cwd, 'blocks', 'chain', block)
+      const manifest = JSON.parse(
+        await readFile(join(dir, 'package.json'), 'utf8'),
+      )
+      await writeFile(
+        join(dir, 'package.json'),
+        JSON.stringify({
+          ...manifest,
+          dependencies: Object.fromEntries(pins.map((p) => [name(p), '0.0.1'])),
+        }),
+      )
+      await writeFile(join(dir, 'src', 'index.ts'), source)
+      await writeFile(
+        join(dir, 'src', '__tests__', 'index.test.ts'),
+        "import { expect, it } from 'vitest'\nimport { v } from '../index.ts'\nit('has a', () => {\n  expect(v).toBe('from a')\n})\n",
+      )
+    }
+    await write('c', ['b'], `export { v } from '${name('b')}'\n`)
+    await write('b', ['a'], `export { v } from '${name('a')}'\n`)
+    await write('a', [], "export const v: string = 'from a'\n")
+
+    const result = await ash('ship')
+    expect(result.stderr).toBe('')
+    expect(result.exitCode).toBe(0)
+    const verified = result.stdout
+      .split('\n')
+      .filter((line) => line.startsWith('Verifying'))
+    expect(verified).toEqual([
+      `Verifying ${name('a')}@0.0.1 (node, ${ENV_DEFAULT_ID})`,
+      `Verifying ${name('b')}@0.0.1 (node, ${ENV_DEFAULT_ID})`,
+      `Verifying ${name('c')}@0.0.1 (node, ${ENV_DEFAULT_ID})`,
+    ])
+    expect(result.stdout).toContain('Published 3 versions.')
+    expect(await registry.view(name('c'))).toMatchObject({
+      version: '0.0.1',
+      dependencies: { [name('b')]: '0.0.1' },
+    })
+  }, 300_000)
 })

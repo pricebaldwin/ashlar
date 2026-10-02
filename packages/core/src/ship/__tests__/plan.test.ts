@@ -514,12 +514,33 @@ describe('planShip', () => {
       ).rejects.toThrow('which is not in the universe')
     })
 
-    it('refuses a pin on a block new in the same ship', async () => {
+    it('accepts a pin on the version a block new in the same ship gets, ordering it first', async () => {
+      const { universe, workspace, envs, create } = await setUp()
+      const { dir } = await create('smoke', 'app')
+      await editManifest(dir, {
+        dependencies: { '@acme/smoke.zeta': '0.1.0' },
+      })
+      await create('smoke', 'zeta')
+      const plan = await planShip({
+        workspace,
+        universe,
+        envs,
+        exec: realExec,
+        registry: fakeRegistry({}),
+        bump: 'minor',
+      })
+      expect(plan.items.map((i) => i.label)).toEqual([
+        '@acme/smoke.zeta@0.1.0',
+        '@acme/smoke.app@0.1.0',
+      ])
+    })
+
+    it('refuses a pin on another version of a block new in the same ship', async () => {
       const { universe, workspace, envs, create } = await setUp()
       await create('smoke', 'hello')
       const { dir } = await create('smoke', 'greet')
       await editManifest(dir, {
-        dependencies: { '@acme/smoke.hello': '0.0.1' },
+        dependencies: { '@acme/smoke.hello': '1.0.0' },
       })
       await expect(
         planShip({
@@ -531,7 +552,27 @@ describe('planShip', () => {
           bump: 'patch',
         }),
       ).rejects.toThrow(
-        'smoke.greet pins @acme/smoke.hello, which is new in this ship. Ship smoke.hello first',
+        'smoke.greet pins @acme/smoke.hello@1.0.0, but smoke.hello is new in this ship and gets 0.0.1. Pin that version.',
+      )
+    })
+
+    it('refuses blocks in one ship that pin each other', async () => {
+      const { universe, workspace, envs, create } = await setUp()
+      const a = await create('smoke', 'a')
+      const b = await create('smoke', 'b')
+      await editManifest(a.dir, { dependencies: { '@acme/smoke.b': '0.0.1' } })
+      await editManifest(b.dir, { dependencies: { '@acme/smoke.a': '0.0.1' } })
+      await expect(
+        planShip({
+          workspace,
+          universe,
+          envs,
+          exec: realExec,
+          registry: fakeRegistry({}),
+          bump: 'patch',
+        }),
+      ).rejects.toThrow(
+        'dependency cycle between @acme/smoke.a@0.0.1, @acme/smoke.b@0.0.1',
       )
     })
   })

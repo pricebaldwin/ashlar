@@ -71,6 +71,7 @@ describe('runShip', () => {
       universe,
       envs,
       exec: realExec,
+      registry: fakeRegistry({}),
       onEvent: (e) => events.push(e),
     })
 
@@ -129,6 +130,7 @@ describe('runShip', () => {
       universe,
       envs,
       exec: realExec,
+      registry: fakeRegistry({}),
       onEvent: () => {},
     })
     const after = await recordShipped(first, workspace)
@@ -158,6 +160,7 @@ describe('runShip', () => {
         universe,
         envs,
         exec: realExec,
+        registry: fakeRegistry({}),
         onEvent: () => {},
       }),
     ).rejects.toThrow('@acme/smoke.world@0.0.1: test failed: 1 test failed')
@@ -187,6 +190,7 @@ describe('runShip', () => {
         universe,
         envs,
         exec: failingCommit,
+        registry: fakeRegistry({}),
         onEvent: () => {},
       }),
     ).rejects.toThrow('Author identity unknown')
@@ -204,7 +208,12 @@ describe('runShip', () => {
     ) {
       const s = await setUp(opts)
       const first = await s.plan()
-      await runShip(first, { ...s, exec: realExec, onEvent: () => {} })
+      await runShip(first, {
+        ...s,
+        exec: realExec,
+        registry: fakeRegistry({}),
+        onEvent: () => {},
+      })
       const workspace = await recordShipped(first, s.workspace)
       const hello = join(workspace.root, 'blocks', 'smoke', 'hello')
       await writeFile(join(hello, 'src', 'index.ts'), 'export const v = 2\n')
@@ -222,6 +231,7 @@ describe('runShip', () => {
           universe: s.universe,
           envs: s.envs,
           exec: opts.exec ?? realExec,
+          registry: fakeRegistry({}),
           onEvent: () => {},
         })
       return { ...s, workspace, plan, ship }
@@ -293,7 +303,12 @@ describe('runShip', () => {
       const index = join(hello, 'src', 'index.ts')
       await writeFile(index, lines('a', 'b', 'c', 'd', 'e'))
       const first = await s.plan()
-      await runShip(first, { ...s, exec: realExec, onEvent: () => {} })
+      await runShip(first, {
+        ...s,
+        exec: realExec,
+        registry: fakeRegistry({}),
+        onEvent: () => {},
+      })
       const workspace = await recordShipped(first, s.workspace)
       await writeVersion(s.universe, 'smoke', 'hello', '0.0.2', {
         files: {
@@ -317,6 +332,7 @@ describe('runShip', () => {
           universe: s.universe,
           envs: s.envs,
           exec: realExec,
+          registry: fakeRegistry({}),
           onEvent: () => {},
         })
       return { ...s, workspace, hello, index, plan, ship }
@@ -358,5 +374,74 @@ describe('runShip', () => {
       ).rejects.toThrow()
       expect(await readFile(index, 'utf8')).toBe(lines('A', 'b', 'c', 'd', 'e'))
     })
+  })
+
+  it('verifies a block pinned by another in the ship first, and packs it for that one', async () => {
+    const universe = await makeUniverse({
+      scope: '@acme',
+      libraries: ['smoke'],
+    })
+    const { workspace } = await initWorkspace({
+      dir: await tempDir(),
+      universe,
+    })
+    const seen: string[] = []
+    const envs = [testEnv({ seen })]
+    const create = (block: string) =>
+      createBlock({
+        workspace,
+        universe,
+        envs,
+        template: 'node',
+        library: 'smoke',
+        block,
+      })
+    const app = await create('app')
+    await create('zeta')
+    const file = join(app.dir, 'package.json')
+    const manifest = JSON.parse(await readFile(file, 'utf8'))
+    await writeFile(
+      file,
+      JSON.stringify({
+        ...manifest,
+        dependencies: { '@acme/smoke.zeta': '0.0.1' },
+      }),
+    )
+    const events: RunShipEvent[] = []
+    const plan = await planShip({
+      workspace,
+      universe,
+      envs,
+      exec: realExec,
+      registry: fakeRegistry({}),
+      bump: 'patch',
+    })
+    await runShip(plan, {
+      workspace,
+      universe,
+      envs,
+      exec: realExec,
+      registry: fakeRegistry({}),
+      onEvent: (e) => events.push(e),
+    })
+    expect(seen).toEqual([
+      'build @acme/smoke.zeta@0.0.1',
+      'test @acme/smoke.zeta@0.0.1',
+      'build @acme/smoke.app@0.0.1',
+      'test @acme/smoke.app@0.0.1',
+    ])
+    expect(
+      events
+        .filter((e) => e.type === 'task-start')
+        .map((e) => `${e.task} ${e.block}`),
+    ).toContain('pack @acme/smoke.zeta@0.0.1')
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'task-start' &&
+          e.task === 'pack' &&
+          e.block.includes('app'),
+      ),
+    ).toBe(false)
   })
 })
