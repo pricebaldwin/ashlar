@@ -1,0 +1,170 @@
+// A kind built with tsc and tested with vitest. The kinds differ only in what
+// they pass here: the toolchain, the generated config, and the template.
+// Spec E1, K2, B2, B3, U1.
+
+import { access, readdir, writeFile } from 'node:fs/promises'
+import { join, sep } from 'node:path'
+import { AshError, type Kind, run, type Task } from '@ashlar/core'
+
+export interface TsKindOptions {
+  // As error messages say it: "a node block needs ...".
+  readonly name: string
+  // Exact versions, installed as devDependencies for the build (E1).
+  readonly toolchain: Readonly<Record<string, string>>
+  readonly compilerOptions: Readonly<Record<string, unknown>>
+  // What makes a file under src/ a test, like ".test.ts". Tests are left out
+  // of the compile.
+  readonly testSuffixes: readonly string[]
+  // Generated before vitest runs, by path. Must include vitest.config.mjs.
+  readonly testConfig: Readonly<Record<string, string>>
+  readonly template: Kind['template']
+}
+
+// What every kind's tsconfig starts from: ESM and .d.ts from src/ to dist/.
+export const COMPILER_OPTIONS = {
+  target: 'ES2022',
+  module: 'NodeNext',
+  moduleResolution: 'NodeNext',
+  rootDir: 'src',
+  outDir: 'dist',
+  declaration: true,
+  strict: true,
+  skipLibCheck: true,
+  verbatimModuleSyntax: true,
+  // Block source imports siblings as './x.ts'; the output says './x.js'.
+  rewriteRelativeImportExtensions: true,
+} as const
+
+export function tsKind(opts: TsKindOptions): Kind {
+  const block = `a ${opts.name} block`
+  const testGlobs = opts.testSuffixes.map((s) => `src/**/*${s}`)
+
+  // Installs only the block's declared dependencies plus the toolchain (spec
+  // B2). pnpm's strict node_modules means an undeclared import fails here
+  // instead of working by accident, which keeps U2 honest.
+  const install: Task = {
+    name: 'install',
+    async run(ctx) {
+      const npmrc = Object.entries(ctx.registries)
+        .map(([scope, url]) => `${scope}:registry=${url}\n`)
+        .join('')
+      await writeFile(join(ctx.workDir, '.npmrc'), npmrc)
+      await writeJson(join(ctx.workDir, 'package.json'), {
+        ...ctx.block.manifest,
+        type: 'module',
+        devDependencies: {
+          ...ctx.block.manifest.devDependencies,
+          ...opts.toolchain,
+        },
+      })
+      // --ignore-scripts: no lifecycle script runs on this machine, the
+      // block's or a dependency's. --no-frozen-lockfile: version directories
+      // carry no lockfile, and pnpm defaults to frozen when CI is set.
+      await run(
+        ctx.exec,
+        'pnpm',
+        [
+          'install',
+          '--ignore-scripts',
+          '--ignore-workspace',
+          '--prefer-offline',
+          '--no-frozen-lockfile',
+        ],
+        { cwd: ctx.workDir },
+      )
+    },
+  }
+
+  const compile: Task = {
+    name: 'compile',
+    async run(ctx) {
+      try {
+        await access(join(ctx.workDir, 'src', 'index.ts'))
+      } catch {
+        throw new AshError(`${block} needs src/index.ts as its entry point`)
+      }
+      // Generated, so a block never carries its own (spec E1).
+      await writeJson(join(ctx.workDir, 'tsconfig.json'), {
+        compilerOptions: opts.compilerOptions,
+        include: ['src'],
+        exclude: ['src/**/__tests__', ...testGlobs],
+      })
+      await run(
+        ctx.exec,
+        join(ctx.workDir, 'node_modules', '.bin', 'tsc'),
+        ['-p', 'tsconfig.json'],
+        { cwd: ctx.workDir },
+      )
+    },
+  }
+
+  // Spec U1, B3: a block has tests, and they pass before it ships. A block
+  // with none fails rather than shipping untested.
+  const test: Task = {
+    name: 'test',
+    async run(ctx) {
+      const src = join(ctx.workDir, 'src')
+      if ((await findFiles(src, opts.testSuffixes)).length === 0) {
+        throw new AshError(
+          `${block} needs at least one test, named ${testGlobs.join(' or ')}`,
+        )
+      }
+      for (const [path, text] of Object.entries(opts.testConfig)) {
+        await writeFile(join(ctx.workDir, path), text)
+      }
+      await run(
+        ctx.exec,
+        join(ctx.workDir, 'node_modules', '.bin', 'vitest'),
+        ['run', '--config', 'vitest.config.mjs'],
+        { cwd: ctx.workDir },
+      )
+    },
+  }
+
+  // Writes the manifest that gets published: the block's own, plus the output
+  // layout this kind produces and the env it was built with (spec E3). The
+  // toolchain added for the install is left out.
+  const manifest: Task = {
+    name: 'manifest',
+    async run(ctx) {
+      await writeJson(join(ctx.workDir, 'package.json'), {
+        ...ctx.block.manifest,
+        type: 'module',
+        main: './dist/index.js',
+        types: './dist/index.d.ts',
+        exports: {
+          '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+        },
+        files: ['dist'],
+        ashlar: { ...ctx.block.manifest.ashlar, builtWith: ctx.envId },
+      })
+    },
+  }
+
+  return {
+    build: [install, compile, manifest],
+    test: [test],
+    template: opts.template,
+  }
+}
+
+// Paths under dir, relative to it, ending in one of the suffixes.
+async function findFiles(
+  dir: string,
+  suffixes: readonly string[],
+): Promise<string[]> {
+  try {
+    const paths = await readdir(dir, { recursive: true })
+    return paths.filter(
+      (p) =>
+        suffixes.some((s) => p.endsWith(s)) &&
+        !p.split(sep).includes('node_modules'),
+    )
+  } catch {
+    return []
+  }
+}
+
+async function writeJson(path: string, value: unknown): Promise<void> {
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`)
+}

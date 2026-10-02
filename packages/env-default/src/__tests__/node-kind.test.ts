@@ -12,7 +12,7 @@ import {
 } from '@ashlar/core'
 import { makeUniverse, writeVersion } from '@ashlar/core/testing'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { ENV_DEFAULT_ID, envDefault, NODE_TOOLCHAIN } from '../index.ts'
+import { ENV_DEFAULT_ID, envDefault, TOOLCHAIN } from '../index.ts'
 
 describe('envDefault', () => {
   it('has an id that matches its package version', async () => {
@@ -148,8 +148,8 @@ describe('node kind', () => {
     expect(calls).toEqual([])
   })
 
-  it('pins its toolchain exactly', () => {
-    for (const version of Object.values(NODE_TOOLCHAIN)) {
+  it('pins the toolchain exactly', () => {
+    for (const version of Object.values(TOOLCHAIN)) {
       expect(version).toMatch(/^\d+\.\d+\.\d+$/)
     }
   })

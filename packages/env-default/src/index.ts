@@ -16,3 +16,4 @@ export const envDefault: Env = {
 }
 
 export { NODE_TOOLCHAIN } from './node-kind.ts'
+export { TOOLCHAIN } from './toolchain.ts'

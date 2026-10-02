@@ -1,0 +1,23 @@
+// Exact toolchain versions (spec E1). One table for the whole env, so two
+// kinds never disagree on a version (E7), and each kind installs only the
+// names it needs. The isolated build installs them next to the block's own
+// dependencies, so a version rebuilt later gets the same tools, and nothing
+// comes from this repo's own node_modules. Changing a version an existing
+// kind installs means a new env version (E8).
+export const TOOLCHAIN = {
+  typescript: '6.0.3',
+  '@types/node': '24.19.0',
+  vitest: '4.1.11',
+} as const
+
+export type ToolName = keyof typeof TOOLCHAIN
+
+// A kind's toolchain: the named entries of TOOLCHAIN, in the order given,
+// which is the order they land in the install's devDependencies.
+export function toolchain<const N extends ToolName>(
+  ...names: N[]
+): { readonly [K in N]: (typeof TOOLCHAIN)[K] } {
+  return Object.fromEntries(names.map((n) => [n, TOOLCHAIN[n]])) as {
+    readonly [K in N]: (typeof TOOLCHAIN)[K]
+  }
+}
