@@ -11,7 +11,7 @@ import { AshError } from '../errors.ts'
 import type { Exec } from '../exec/index.ts'
 import { exists } from '../files.ts'
 import { loadGraph, newestVersion } from '../graph/index.ts'
-import { type BlockRef, formatBlockRef } from '../identity/index.ts'
+import type { BlockRef } from '../identity/index.ts'
 import { sameBlockFiles } from '../library/index.ts'
 import { conflictsLeft, mergeBlock } from '../merge/index.ts'
 import { selectBlocks } from '../ship/index.ts'
@@ -69,16 +69,10 @@ export interface UpdateResult {
 
 export async function updateBlocks(opts: UpdateOptions): Promise<UpdateResult> {
   const { exec } = opts
-  for (const ref of opts.select ?? []) {
-    if (ref.type === 'block' && ref.version) {
-      throw new AshError(
-        `"${formatBlockRef(ref)}": update moves blocks to their newest version, so leave off @${ref.version}`,
-      )
-    }
-  }
   const chosen = selectBlocks(
     await listWorkspaceBlocks(opts.workspace),
     opts.select,
+    'update moves blocks to their newest version',
   )
   const { universe } = await syncUniverse(opts.universe, {
     exec,

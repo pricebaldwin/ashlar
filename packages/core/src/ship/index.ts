@@ -150,18 +150,20 @@ export interface ShipPlan {
   }[]
 }
 
-// The workspace blocks a ship covers: the named blocks and every block of
-// the named libraries, or all of them when nothing is named.
+// The workspace blocks a command covers: the named blocks and every block of
+// the named libraries, or all of them when nothing is named. A version is
+// refused, saying why it doesn't apply.
 export function selectBlocks(
   blocks: readonly WorkspaceBlock[],
   select: readonly BlockRef[] = [],
+  noVersion = 'ship assigns versions',
 ): WorkspaceBlock[] {
   if (select.length === 0) return [...blocks]
   const chosen = new Set<WorkspaceBlock>()
   for (const ref of select) {
     if (ref.type === 'block' && ref.version) {
       throw new AshError(
-        `"${formatBlockRef(ref)}": ship assigns versions, so leave off @${ref.version}`,
+        `"${formatBlockRef(ref)}": ${noVersion}, so leave off @${ref.version}`,
       )
     }
     const matches = blocks.filter((b) =>
@@ -581,35 +583,37 @@ async function checkPins(
   }
 }
 
-export type RunShipEvent =
-  | { readonly type: 'verify-start'; readonly item: PlannedBlock }
-  | PipelineEvent
-  | { readonly type: 'committed'; readonly commit: string }
+export type VerifyEvent =
+  { readonly type: 'verify-start'; readonly item: PlannedBlock } | PipelineEvent
 
-export interface RunShipOptions {
-  readonly workspace: Workspace
+export type RunShipEvent =
+  VerifyEvent | { readonly type: 'committed'; readonly commit: string }
+
+export interface VerifyOptions {
   readonly universe: Universe
   readonly envs: readonly Env[]
   readonly exec: Exec
-  // The universe's registry, which a block pinning another in the ship
+  // The universe's registry, which a block pinning another in the plan
   // installs the rest of the scope from (S7).
   readonly registry: Registry
-  readonly onEvent: (event: RunShipEvent) => void
+  // Build only, or build and then test, as ship does (B3).
+  readonly steps: 'build' | 'test'
+  readonly onEvent: (event: VerifyEvent) => void
 }
 
-// Ships a plan in two phases. First, each block is snapshotted and the
-// snapshot is built and tested in isolation (spec B3, S6), dependencies
-// first; any failure writes nothing. A build another block in the ship pins
-// is packed once it passes, and that block installs it through the stage,
-// since it is not published yet (S7). Then the snapshots become version
-// directories in one commit (S1, S2); a failed commit leaves nothing behind.
-// The workspace is left as it is until the commit is pushed (recordShipped).
-export async function runShip(
+// Spec B2, B3, S6, S7. Snapshots each planned block and builds it, and with
+// steps 'test' tests it, in isolation, dependencies first; the first failure
+// stops it. A build another block in the plan pins is packed once it passes,
+// and that block installs it through the stage, since it is not published
+// yet. Then `then` gets the directory holding each snapshot under its key,
+// and the snapshots and the stage are removed afterwards, whatever happens.
+export async function verifyPlan<T>(
   plan: ShipPlan,
-  opts: RunShipOptions,
-): Promise<{ readonly commit: string }> {
-  const { universe, exec } = opts
-  const { scope, registries } = universe.config
+  opts: VerifyOptions,
+  then: (staging: string) => Promise<T>,
+): Promise<T> {
+  const { exec } = opts
+  const { scope, registries } = opts.universe.config
   const pinned = new Set(
     plan.items.flatMap((item) =>
       declaredDeps(item.manifest).map(([name, spec]) => `${name}@${spec}`),
@@ -617,7 +621,6 @@ export async function runShip(
   )
   const staging = await mkdtemp(join(tmpdir(), 'ashlar-ship-'))
   const stage = await createStage()
-  let commit: string
   try {
     for (const item of plan.items) {
       const dir = join(staging, item.key)
@@ -626,6 +629,8 @@ export async function runShip(
       await writeJson(join(dir, 'package.json'), item.manifest)
       opts.onEvent({ type: 'verify-start', item })
       const kind = findKind(findEnv(opts.envs, item.envId), item.kind)
+      const steps =
+        opts.steps === 'test' ? [...kind.build, ...kind.test] : kind.build
       const pack = pinned.has(item.label) ? [packTask(stage)] : []
       const served = await serveStage({
         stage,
@@ -634,7 +639,7 @@ export async function runShip(
         registry: opts.registry,
       })
       try {
-        await runIsolated([...kind.build, ...kind.test, ...pack], {
+        await runIsolated([...steps, ...pack], {
           block: {
             library: item.library,
             block: item.block,
@@ -660,33 +665,59 @@ export async function runShip(
         await served?.close()
       }
     }
-
-    // Only what this ship creates is committed, or removed again: never an
-    // older version of a changed block.
-    const paths = plan.items.map((item) =>
-      relative(universe.root, item.created),
-    )
-    try {
-      for (const item of plan.items) {
-        await copyBlockFiles(join(staging, item.key), item.target)
-      }
-      commit = await commitPaths(
-        exec,
-        universe.root,
-        commitMessage(plan.items),
-        paths,
-      )
-    } catch (error) {
-      for (const item of plan.items) {
-        await rm(item.created, { recursive: true, force: true })
-      }
-      await unstagePaths(exec, universe.root, paths)
-      throw error
-    }
+    return await then(staging)
   } finally {
     await rm(staging, { recursive: true, force: true })
     await removeStage(stage)
   }
+}
+
+export interface RunShipOptions {
+  readonly workspace: Workspace
+  readonly universe: Universe
+  readonly envs: readonly Env[]
+  readonly exec: Exec
+  readonly registry: Registry
+  readonly onEvent: (event: RunShipEvent) => void
+}
+
+// Ships a plan: verifies it (verifyPlan), so any failure writes nothing, and
+// then the verified snapshots become version directories in one commit (S1,
+// S2); a failed commit leaves nothing behind. The workspace is left as it is
+// until the commit is pushed (recordShipped).
+export async function runShip(
+  plan: ShipPlan,
+  opts: RunShipOptions,
+): Promise<{ readonly commit: string }> {
+  const { universe, exec } = opts
+  const commit = await verifyPlan(
+    plan,
+    { ...opts, steps: 'test' },
+    async (staging) => {
+      // Only what this ship creates is committed, or removed again: never
+      // an older version of a changed block.
+      const paths = plan.items.map((item) =>
+        relative(universe.root, item.created),
+      )
+      try {
+        for (const item of plan.items) {
+          await copyBlockFiles(join(staging, item.key), item.target)
+        }
+        return await commitPaths(
+          exec,
+          universe.root,
+          commitMessage(plan.items),
+          paths,
+        )
+      } catch (error) {
+        for (const item of plan.items) {
+          await rm(item.created, { recursive: true, force: true })
+        }
+        await unstagePaths(exec, universe.root, paths)
+        throw error
+      }
+    },
+  )
   opts.onEvent({ type: 'committed', commit })
   return { commit }
 }

@@ -23,6 +23,7 @@ import {
   recordShipped,
   type RunShipEvent,
   runShip,
+  verifyPlan,
 } from '../index.ts'
 
 async function setUp(
@@ -583,6 +584,56 @@ describe('runShip', () => {
           access(join(universe.root, 'smoke', dir)),
         ).rejects.toThrow()
       }
+    })
+  })
+
+  describe('verifyPlan', () => {
+    it('builds only, when asked, and hands the snapshots on', async () => {
+      const { universe, envs, seen, plan } = await setUp()
+      const snapshots = await verifyPlan(
+        await plan(),
+        {
+          universe,
+          envs,
+          exec: realExec,
+          registry: fakeRegistry({}),
+          steps: 'build',
+          onEvent: () => {},
+        },
+        async (staging) => listBlockFiles(join(staging, 'smoke.hello')),
+      )
+      expect(seen).toEqual([
+        'build @acme/smoke.hello@0.0.1',
+        'build @acme/smoke.world@0.0.1',
+      ])
+      expect(snapshots).toEqual([
+        'package.json',
+        'src/__tests__/index.test.ts',
+        'src/index.ts',
+      ])
+    })
+
+    it('removes the snapshots when what follows fails', async () => {
+      const { universe, envs, plan } = await setUp()
+      let staging = ''
+      await expect(
+        verifyPlan(
+          await plan(),
+          {
+            universe,
+            envs,
+            exec: realExec,
+            registry: fakeRegistry({}),
+            steps: 'test',
+            onEvent: () => {},
+          },
+          async (dir) => {
+            staging = dir
+            throw new Error('commit failed')
+          },
+        ),
+      ).rejects.toThrow('commit failed')
+      await expect(access(staging)).rejects.toThrow()
     })
   })
 })
