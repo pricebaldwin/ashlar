@@ -14,6 +14,7 @@ import {
   TEST_ENV_ID,
   tempDir,
   testEnv,
+  writeVersion,
 } from '@ashlar/core/testing'
 import { ENV_DEFAULT_ID } from '@ashlar/env-default'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -24,12 +25,19 @@ import {
   type TestRegistry,
 } from '../test-registry.ts'
 
-// git runs for real; npm is scripted as a registry that starts empty.
+// git runs for real, and so does npm pack, which packs a build for blocks
+// that pin it in the same ship; the rest of npm is scripted as a registry
+// that starts empty.
 function scriptedNpm(opts: { publishFails?: boolean } = {}) {
   const have: Record<string, string[]> = {}
   const published: string[] = []
   const exec: Exec = async (command, args, o) => {
-    if (command !== 'npm') return realExec(command, args, o)
+    if (
+      command !== 'npm' ||
+      (args[0] === 'pack' && !args[1]?.startsWith('@'))
+    ) {
+      return realExec(command, args, o)
+    }
     if (args[0] === 'view') {
       const versions = have[args[1]!]
       return versions
@@ -228,6 +236,71 @@ describe('ash ship', () => {
       '@acme/smoke.hello@0.0.4',
       '@acme/smoke.hello@0.0.5',
     ])
+  })
+
+  it('ships new versions of the blocks that depend on a change', async () => {
+    const { universe, opts, ash, published } = await setUp()
+    await ash('create', 'node', 'smoke.hello')
+    await ash('ship')
+    const pins = (deps: Record<string, string>) => ({
+      manifest: { dependencies: deps },
+    })
+    await writeVersion(universe, 'smoke', 'hello', '0.0.1-rc.1')
+    await writeVersion(
+      universe,
+      'smoke',
+      'card',
+      '1.0.0',
+      pins({ '@acme/smoke.hello': '0.0.1' }),
+    )
+    await writeVersion(
+      universe,
+      'smoke',
+      'page',
+      '1.0.0',
+      pins({ '@acme/smoke.card': '1.0.0' }),
+    )
+    await writeVersion(
+      universe,
+      'smoke',
+      'badge',
+      '1.0.0',
+      pins({ '@acme/smoke.hello': '0.0.1-rc.1' }),
+    )
+    await ash('add', 'smoke.card')
+    const block = (b: string) => join(opts.cwd, 'blocks', 'smoke', b)
+    await writeFile(join(block('card'), 'notes.md'), 'mine\n')
+    await writeFile(
+      join(block('hello'), 'src', 'index.ts'),
+      'export const v = 2\n',
+    )
+
+    const result = await ash('ship', 'smoke.hello')
+    expect(result.stderr).toBe('')
+    expect(result.exitCode).toBe(0)
+    const lines = result.stdout.split('\n')
+    expect(lines.slice(0, 3)).toEqual([
+      '@acme/smoke.badge@1.0.0 stays pinned to @acme/smoke.hello@0.0.1-rc.1',
+      'smoke.card in this workspace stays on 1.0.0 while this ship makes 1.0.1; ash update brings it there',
+      `Verifying @acme/smoke.hello@0.0.2 (node, ${TEST_ENV_ID}), changed from 0.0.1`,
+    ])
+    expect(lines).toContain(
+      `Verifying @acme/smoke.card@1.0.1 (node, ${TEST_ENV_ID}), a dependent, from 1.0.0, now pinning @acme/smoke.hello@0.0.2`,
+    )
+    expect(lines).toContain(
+      `Verifying @acme/smoke.page@1.0.1 (node, ${TEST_ENV_ID}), a dependent, from 1.0.0, now pinning @acme/smoke.card@1.0.1`,
+    )
+    expect(published).toEqual(
+      expect.arrayContaining([
+        '@acme/smoke.hello@0.0.2',
+        '@acme/smoke.card@1.0.1',
+        '@acme/smoke.page@1.0.1',
+      ]),
+    )
+    // The change to card in the workspace merges onto the new version.
+    expect((await ash('update', 'smoke.card')).stdout).toBe(
+      'smoke.card: merged your change onto 1.0.1, from 1.0.0\n',
+    )
   })
 
   it('stops before publishing when the push fails, leaving the workspace as it was', async () => {
@@ -434,5 +507,51 @@ describe('ash ship against a registry', () => {
       version: '0.0.1',
       dependencies: { [name('b')]: '0.0.1' },
     })
-  }, 300_000)
+
+    // A change to a that breaks b's test fails the whole ship.
+    const a = join(cwd, 'blocks', 'chain', 'a', 'src', 'index.ts')
+    const aTest = join(
+      cwd,
+      'blocks',
+      'chain',
+      'a',
+      'src',
+      '__tests__',
+      'index.test.ts',
+    )
+    const aTestText = await readFile(aTest, 'utf8')
+    await writeFile(a, "export const v: string = 'changed'\n")
+    await writeFile(aTest, aTestText.replace("'from a'", "'changed'"))
+    const broken = await ash('ship', 'chain.a')
+    expect(broken.exitCode).toBe(1)
+    expect(broken.stderr).toContain(`${name('b')}@0.0.2: test failed`)
+    expect((await registry.view(name('a'))).version).toBe('0.0.1')
+
+    // One that keeps v cascades to b and c, each built against the one
+    // before it, none of them published yet.
+    await writeFile(
+      a,
+      "export const v: string = 'from a'\nexport const w: number = 2\n",
+    )
+    await writeFile(aTest, aTestText)
+    const cascade = await ash('ship', 'chain.a')
+    expect(cascade.stderr).toBe('')
+    expect(cascade.exitCode).toBe(0)
+    expect(
+      cascade.stdout.split('\n').filter((l) => l.startsWith('Verifying')),
+    ).toEqual([
+      `Verifying ${name('a')}@0.0.2 (node, ${ENV_DEFAULT_ID}), changed from 0.0.1`,
+      `Verifying ${name('b')}@0.0.2 (node, ${ENV_DEFAULT_ID}), a dependent, from 0.0.1, now pinning ${name('a')}@0.0.2`,
+      `Verifying ${name('c')}@0.0.2 (node, ${ENV_DEFAULT_ID}), a dependent, from 0.0.1, now pinning ${name('b')}@0.0.2`,
+    ])
+    expect(cascade.stdout).toContain('Published 3 versions.')
+    expect(await registry.view(name('c'))).toMatchObject({
+      version: '0.0.2',
+      dependencies: { [name('b')]: '0.0.2' },
+    })
+    expect(await registry.view(name('b'))).toMatchObject({
+      version: '0.0.2',
+      dependencies: { [name('a')]: '0.0.2' },
+    })
+  }, 600_000)
 })

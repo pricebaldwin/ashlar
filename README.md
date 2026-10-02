@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, and `ash graph` work, but ship can't yet give new versions to the blocks that depend on a changed one. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, and `ash graph` work. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -77,7 +77,7 @@ You don't need to remember the kinds. `ash create smoke.hello` asks which templa
 
 A react-client block (`ash create react-client ui.greeting`) is published with `react` and `react-dom` as peer dependencies, at the range the env sets (`^19.3.0`), so an app that uses several gets one React. The env installs React for the build and tests, so a block that declares `react` or `react-dom` itself fails before anything is installed; remove it from the block's `package.json`. tsc builds the components and copies nothing else, so style them with classes (Tailwind, say), inline styles, or CSS-in-JS: a CSS import fails the build with TS2882, or, if a `declare module '*.css'` quiets tsc, with `can't import ./x.css`. A leading `"use client"` is kept as written.
 
-`ash ship` copies each new block somewhere private, installs only its declared dependencies plus the env's pinned toolchain for its kind (TypeScript and vitest, plus React, jsdom, and Testing Library for react-client) with `pnpm`, compiles it, and runs its tests. Only when every block passes does it write their version directories into the universe, in one commit; a failing build or test writes nothing. A block with no tests fails. A new block's first version is 0.0.1, or 0.1.0 with `--minor` and 1.0.0 with `--major`. Name blocks or libraries to ship just those (`ash ship smoke.hello`); with none, it ships every new or changed block in the workspace. Blocks shipped together can pin each other: pin the version the other one gets (`0.0.1` for a new block, unless you pass `--minor` or `--major`), and ship verifies it first and builds the one that pins it against that build, before anything is published. The workspace then records each block's version as its base, so a second `ash ship` finds nothing to do.
+`ash ship` copies each block it ships somewhere private, installs only its declared dependencies plus the env's pinned toolchain for its kind (TypeScript and vitest, plus React, jsdom, and Testing Library for react-client) with `pnpm`, compiles it, and runs its tests. Only when every block passes does it write their version directories into the universe, in one commit; a failing build or test writes nothing. A block with no tests fails. A new block's first version is 0.0.1, or 0.1.0 with `--minor` and 1.0.0 with `--major`. Name blocks or libraries to ship just those (`ash ship smoke.hello`); with none, it ships every new or changed block in the workspace. Blocks shipped together can pin each other: pin the version the other one gets (`0.0.1` for a new block, unless you pass `--minor` or `--major`), and ship verifies it first and builds the one that pins it against that build, before anything is published. The workspace then records each block's version as its base, so a second `ash ship` finds nothing to do.
 
 When the universe's publish mode is `on-ship` (the default), ship publishes right after the commit. If publishing fails, the commit stays, and `ash publish` picks up where it stopped.
 
@@ -85,8 +85,11 @@ If the universe has a git upstream, `ash ship` and `ash library create` pull bef
 
 Not supported yet:
 
-- A change to a block that other blocks depend on. Ship stops rather than leave them pinned to the version it replaces, until it can give them new versions too. `ash graph <block>` shows which blocks those are.
 - A pin on a universe block that is not published yet. Ship refuses it before building and says to run `ash publish`.
+
+### Blocks that depend on a change
+
+A new version of a block replaces the one before it for everything that depends on it. So when you ship a change to `ui.button`, ship also makes a new version of every block whose newest version pins the version it replaces, and of every block pinning one of those, in any library: each is a patch from its newest version with its pins moved to the new versions, built with the same env as before. Ship verifies all of them, dependencies first and each against the new builds before anything is published, and commits them in one commit; if any dependent fails its tests, nothing is shipped. A block pinned to an older version on purpose stays where it is, and ship names it. If your workspace has a copy of a dependent that it moved, an unchanged copy moves along; a changed one stays where it was, and `ash update` merges it onto the new version. `ash graph <block>` shows what a change to it would reach.
 
 ### Work on a block that has shipped
 
@@ -124,7 +127,7 @@ ash graph ui.button        # its newest version: what it pins, what pins it, wha
 ash graph ui.button@1.0.0  # an older version: what it pins and what pins it
 ```
 
-A block's newest version is its highest, leaving out prereleases. Shipping a change to a block makes a new version of every block whose newest version pins it, and of every block pinning one of those, across libraries; a block pinned to an older version stays where it is, and `ash graph` names it. Ship can't change a shipped block yet, so nothing cascades today, but the graph already shows what will. Third-party dependencies show as their blocks declare them, as ranges, since version directories keep no lockfile.
+A block's newest version is its highest, leaving out prereleases. Shipping a change to a block makes a new version of every block whose newest version pins it, and of every block pinning one of those, across libraries; a block pinned to an older version stays where it is, and `ash graph` names it. `ash ship` does exactly this (below). Third-party dependencies show as their blocks declare them, as ranges, since version directories keep no lockfile.
 
 ### Publish
 

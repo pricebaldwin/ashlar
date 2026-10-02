@@ -13,6 +13,7 @@ import {
   writeVersion,
 } from '../../testing.ts'
 import {
+  addBlocks,
   createBlock,
   initWorkspace,
   loadWorkspace,
@@ -443,5 +444,145 @@ describe('runShip', () => {
           e.block.includes('app'),
       ),
     ).toBe(false)
+  })
+
+  describe('the cascade', () => {
+    // Ships hello and world as 0.0.1; the universe also has card@1.0.0
+    // pinning hello and page@1.0.0 pinning card. The workspace adds card,
+    // unchanged, and changes hello.
+    async function cascading(opts: Parameters<typeof setUp>[0] = {}) {
+      const s = await setUp(opts)
+      const first = await s.plan()
+      await runShip(first, {
+        ...s,
+        exec: realExec,
+        registry: fakeRegistry({}),
+        onEvent: () => {},
+      })
+      let workspace = await recordShipped(first, s.workspace)
+      await writeVersion(s.universe, 'smoke', 'card', '1.0.0', {
+        manifest: { dependencies: { '@acme/smoke.hello': '0.0.1' } },
+        files: { 'src/index.ts': '// card\n' },
+      })
+      await writeVersion(s.universe, 'smoke', 'page', '1.0.0', {
+        manifest: { dependencies: { '@acme/smoke.card': '1.0.0' } },
+        files: { 'src/index.ts': '// page\n' },
+      })
+      ;({ workspace } = await addBlocks({
+        workspace,
+        universe: s.universe,
+        ref: { type: 'block', library: 'smoke', block: 'card' },
+      }))
+      const hello = join(workspace.root, 'blocks', 'smoke', 'hello')
+      await writeFile(join(hello, 'src', 'index.ts'), 'export const v = 2\n')
+      const plan = await planShip({
+        workspace,
+        universe: s.universe,
+        envs: s.envs,
+        exec: realExec,
+        registry: fakeRegistry({}),
+        bump: 'patch',
+        select: [{ type: 'block', library: 'smoke', block: 'hello' }],
+      })
+      const ship = () =>
+        runShip(plan, {
+          workspace,
+          universe: s.universe,
+          envs: s.envs,
+          exec: realExec,
+          registry: fakeRegistry({}),
+          onEvent: () => {},
+        })
+      return { ...s, workspace, plan, ship }
+    }
+
+    it('commits a change and new versions of its dependents at once', async () => {
+      const { universe, workspace, plan, ship, seen } = await cascading()
+      expect(plan.items.map((i) => i.label)).toEqual([
+        '@acme/smoke.hello@0.0.2',
+        '@acme/smoke.card@1.0.1',
+        '@acme/smoke.page@1.0.1',
+      ])
+      seen.length = 0
+      await ship()
+      expect(seen).toEqual([
+        'build @acme/smoke.hello@0.0.2',
+        'test @acme/smoke.hello@0.0.2',
+        'build @acme/smoke.card@1.0.1',
+        'test @acme/smoke.card@1.0.1',
+        'build @acme/smoke.page@1.0.1',
+        'test @acme/smoke.page@1.0.1',
+      ])
+      expect(
+        await git(
+          ['show', '--name-only', '--format=%B', 'HEAD'],
+          universe.root,
+        ),
+      ).toBe(
+        [
+          'Ship @acme/smoke.hello@0.0.2 and 2 dependents',
+          '',
+          'New versions of the blocks that depend on it:',
+          '- @acme/smoke.card@1.0.1',
+          '- @acme/smoke.page@1.0.1',
+          '',
+          '',
+          'smoke/card/1.0.1/package.json',
+          'smoke/card/1.0.1/src/index.ts',
+          'smoke/hello/0.0.2/package.json',
+          'smoke/hello/0.0.2/src/__tests__/index.test.ts',
+          'smoke/hello/0.0.2/src/index.ts',
+          'smoke/page/1.0.1/package.json',
+          'smoke/page/1.0.1/src/index.ts',
+          '',
+        ].join('\n'),
+      )
+      const manifest = (path: string) =>
+        readFile(join(universe.root, 'smoke', path, 'package.json'), 'utf8')
+      expect(JSON.parse(await manifest('page/1.0.1'))).toEqual({
+        name: '@acme/smoke.page',
+        version: '1.0.1',
+        dependencies: { '@acme/smoke.card': '1.0.1' },
+        ashlar: { kind: 'node', builtWith: TEST_ENV_ID },
+      })
+      expect(JSON.parse(await manifest('card/1.0.0')).dependencies).toEqual({
+        '@acme/smoke.hello': '0.0.1',
+      })
+
+      // The workspace's card was the version it replaced, unchanged, so it
+      // follows; page is not in the workspace.
+      const recorded = await recordShipped(plan, workspace)
+      expect(recorded.config.bases).toEqual({
+        'smoke.card': '1.0.1',
+        'smoke.hello': '0.0.2',
+        'smoke.world': '0.0.1',
+      })
+      expect(
+        await readFile(
+          join(workspace.root, 'blocks', 'smoke', 'card', 'package.json'),
+          'utf8',
+        ),
+      ).toBe(await manifest('card/1.0.1'))
+      expect(JSON.parse(await manifest('card/1.0.0')).version).toBe('1.0.0')
+    })
+
+    it('writes nothing in any library when a dependent fails its tests', async () => {
+      const { universe, ship } = await cascading({
+        fail: (step, label) =>
+          step === 'test' && label === '@acme/smoke.page@1.0.1'
+            ? '1 failed'
+            : undefined,
+      })
+      const head = await git(['rev-parse', 'HEAD'], universe.root)
+      await expect(ship()).rejects.toThrow(
+        '@acme/smoke.page@1.0.1: test failed: 1 failed',
+      )
+      expect(await git(['rev-parse', 'HEAD'], universe.root)).toBe(head)
+      for (const dir of ['hello/0.0.2', 'card/1.0.1', 'page/1.0.1']) {
+        await expect(
+          access(join(universe.root, 'smoke', dir)),
+        ).rejects.toThrow()
+      }
+    })
   })
 })

@@ -26,8 +26,8 @@ function flag(brief: string) {
   return { kind: 'boolean', brief, optional: true, withNegated: false } as const
 }
 
-// Spec S1-S7, V8, X1, section 6 (Ship). A change that needs a cascade stops
-// with "not implemented yet" so far, and so does --scratch.
+// Spec S1-S7, V8, X1, section 6 (Ship). --scratch stops with "not
+// implemented yet".
 export const shipCommand = buildCommand({
   func(this: AshContext, flags: ShipFlags, ...blocks: string[]) {
     if (flags.scratch) return notImplemented('ship --scratch')
@@ -115,20 +115,32 @@ function report(ctx: AshContext, event: ShipEvent, verified: string[]): void {
           `${b.key}: unchanged since ${b.base}, and the universe has ${b.newest}; ash update brings it there`,
         )
       }
+      for (const s of event.plan.stayPut) {
+        write(ctx, `${s.label} stays pinned to ${s.pins.join(', ')}`)
+      }
+      for (const item of event.plan.items) {
+        if (item.cascade?.behind === undefined) continue
+        write(
+          ctx,
+          `${item.key} in this workspace stays on ${item.cascade.behind} while this ship makes ${item.version}; ash update brings it there`,
+        )
+      }
       return
     case 'verify-start': {
       const { item } = event
       verified.push(item.label)
-      const from =
-        item.base === undefined
+      const from = item.cascade
+        ? `, a dependent, from ${item.base}`
+        : item.base === undefined
           ? ''
           : item.merged
             ? `, your change from ${item.base} merged onto ${item.merged.onto}`
             : `, changed from ${item.base}`
+      const pins = item.moved ? `, now pinning ${item.moved.join(', ')}` : ''
       const env = item.envFrom ? `, moving from ${item.envFrom}` : ''
       write(
         ctx,
-        `Verifying ${item.label} (${item.kind}, ${item.envId})${from}${env}`,
+        `Verifying ${item.label} (${item.kind}, ${item.envId})${from}${pins}${env}`,
       )
       return
     }

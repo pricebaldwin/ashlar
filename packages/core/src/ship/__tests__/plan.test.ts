@@ -323,21 +323,29 @@ describe('planShip', () => {
         expect((await plan()).items[0]!.envFrom).toBe('@acme/env-old@1.0.0')
       })
 
-      it('counts dependents of the newest version, not of the base', async () => {
+      it('cascades from the newest version it merged onto, not the base', async () => {
         const { universe, plan, edit } = await behindHello()
         await writeVersion(universe, 'smoke', 'card', '1.0.0', {
           manifest: { dependencies: { '@acme/smoke.hello': '1.0.0' } },
         })
-        await edit('A', 'b', 'c', 'd', 'e')
-        expect((await plan()).items.map((i) => i.label)).toEqual([
-          '@acme/smoke.hello@1.0.2',
-        ])
         await writeVersion(universe, 'smoke', 'page', '1.0.0', {
           manifest: { dependencies: { '@acme/smoke.hello': '1.0.1' } },
         })
-        await expect(plan()).rejects.toThrow(
-          'smoke.hello@1.0.1 would need new versions of the blocks that depend on it: @acme/smoke.page@1.0.0.',
-        )
+        await edit('A', 'b', 'c', 'd', 'e')
+        const { items, stayPut } = await plan()
+        expect(items.map((i) => i.label)).toEqual([
+          '@acme/smoke.hello@1.0.2',
+          '@acme/smoke.page@1.0.1',
+        ])
+        expect(items[1]!.manifest.dependencies).toEqual({
+          '@acme/smoke.hello': '1.0.2',
+        })
+        expect(stayPut).toEqual([
+          {
+            label: '@acme/smoke.card@1.0.0',
+            pins: ['@acme/smoke.hello@1.0.0'],
+          },
+        ])
       })
     })
 
@@ -349,30 +357,143 @@ describe('planShip', () => {
       )
     })
 
-    it('refuses a change other blocks depend on, until the cascade exists', async () => {
+    it('gives each block that depends on a change a new version, pinned to it', async () => {
       const { universe, plan, change } = await shippedHello()
+      const card = await writeVersion(universe, 'smoke', 'card', '1.0.0', {
+        manifest: {
+          dependencies: { '@acme/smoke.hello': '1.0.0', zod: '^4.0.0' },
+        },
+        files: { 'src/index.ts': '// card\n' },
+      })
+      await change()
+      const { items } = await plan()
+      expect(items.map((i) => i.label)).toEqual([
+        '@acme/smoke.hello@1.0.1',
+        '@acme/smoke.card@1.0.1',
+      ])
+      const target = join(universe.root, 'smoke', 'card', '1.0.1')
+      expect(items[1]).toMatchObject({
+        key: 'smoke.card',
+        base: '1.0.0',
+        source: card,
+        target,
+        created: target,
+        envId: TEST_ENV_ID,
+        cascade: {},
+        moved: ['@acme/smoke.hello@1.0.1'],
+      })
+      expect(items[1]!.manifest).toEqual({
+        name: '@acme/smoke.card',
+        version: '1.0.1',
+        dependencies: { '@acme/smoke.hello': '1.0.1', zod: '^4.0.0' },
+        ashlar: { kind: 'node', builtWith: TEST_ENV_ID },
+      })
+    })
+
+    it('follows a chain across libraries, and a diamond once', async () => {
+      const s = await setUp(['smoke', 'app'])
+      const dir = await shipped(s, 'hello', '1.0.0')
+      const workspace = await recordBases(s.workspace, {
+        'smoke.hello': '1.0.0',
+      })
+      const pin = (deps: Record<string, string>) => ({
+        manifest: { dependencies: deps },
+      })
+      await writeVersion(
+        s.universe,
+        'smoke',
+        'card',
+        '1.0.0',
+        pin({ '@acme/smoke.hello': '1.0.0' }),
+      )
+      await writeVersion(
+        s.universe,
+        'smoke',
+        'badge',
+        '2.0.0',
+        pin({ '@acme/smoke.hello': '1.0.0' }),
+      )
+      await writeVersion(
+        s.universe,
+        'app',
+        'page',
+        '1.0.0',
+        pin({ '@acme/smoke.card': '1.0.0', '@acme/smoke.badge': '2.0.0' }),
+      )
+      await writeFile(join(dir, 'src', 'index.ts'), 'export const x = 1\n')
+      const { items } = await planShip({
+        workspace,
+        universe: s.universe,
+        envs: s.envs,
+        exec: realExec,
+        registry: fakeRegistry({}),
+        bump: 'minor',
+      })
+      expect(items.map((i) => i.label)).toEqual([
+        '@acme/smoke.hello@1.1.0',
+        '@acme/smoke.badge@2.0.1',
+        '@acme/smoke.card@1.0.1',
+        '@acme/app.page@1.0.1',
+      ])
+      expect(items[3]!.manifest.dependencies).toEqual({
+        '@acme/smoke.card': '1.0.1',
+        '@acme/smoke.badge': '2.0.1',
+      })
+    })
+
+    it('keeps the env a dependent was built with, and needs this ash to know it', async () => {
+      const { universe, workspace, plan, change } = await shippedHello()
       await writeVersion(universe, 'smoke', 'card', '1.0.0', {
-        manifest: { dependencies: { '@acme/smoke.hello': '1.0.0' } },
+        manifest: {
+          dependencies: { '@acme/smoke.hello': '1.0.0' },
+          ashlar: { builtWith: '@acme/env-old@1.0.0' },
+        },
       })
       await change()
       await expect(plan()).rejects.toThrow(
-        'smoke.hello@1.0.0 would need new versions of the blocks that depend on it: @acme/smoke.card@1.0.0. Shipping a change other blocks depend on is not implemented yet.',
+        'env @acme/env-old@1.0.0 is not available',
+      )
+      const old = { ...testEnv(), id: '@acme/env-old@1.0.0' }
+      const { items } = await planShip({
+        workspace: await recordBases(workspace, { 'smoke.hello': '1.0.0' }),
+        universe,
+        envs: [testEnv(), old],
+        exec: realExec,
+        registry: fakeRegistry({}),
+        bump: 'patch',
+      })
+      expect(items[1]!.envId).toBe('@acme/env-old@1.0.0')
+      expect(items[1]!.manifest.ashlar.builtWith).toBe('@acme/env-old@1.0.0')
+    })
+
+    it('refuses a change that makes a cycle with a block that depends on it', async () => {
+      const { universe, dir, plan } = await shippedHello()
+      await writeVersion(universe, 'smoke', 'card', '1.0.0', {
+        manifest: { dependencies: { '@acme/smoke.hello': '1.0.0' } },
+      })
+      await editManifest(dir, {
+        dependencies: { '@acme/smoke.card': '1.0.0' },
+      })
+      await expect(plan()).rejects.toThrow(
+        'dependency cycle between @acme/smoke.hello@1.0.1, @acme/smoke.card@1.0.1',
       )
     })
 
-    it('ships a change when its dependents pin an older version', async () => {
+    it('leaves a dependent pinned to an older version where it is', async () => {
       const { universe, plan, change } = await shippedHello()
       await writeVersion(universe, 'smoke', 'hello', '0.9.0')
       await writeVersion(universe, 'smoke', 'card', '1.0.0', {
         manifest: { dependencies: { '@acme/smoke.hello': '0.9.0' } },
       })
       await change()
-      expect((await plan()).items.map((i) => i.label)).toEqual([
-        '@acme/smoke.hello@1.0.1',
+      const { items, stayPut } = await plan()
+      expect(items.map((i) => i.label)).toEqual(['@acme/smoke.hello@1.0.1'])
+      expect(stayPut).toEqual([
+        { label: '@acme/smoke.card@1.0.0', pins: ['@acme/smoke.hello@0.9.0'] },
       ])
     })
 
-    it('refuses a changed block pinning the version a changed one replaces', async () => {
+    it("moves a changed block's pin onto the version this ship gives what it pins", async () => {
       const s = await setUp()
       const hello = await shipped(s, 'hello', '1.0.0')
       const card = await shipped(s, 'card', '1.0.0', {
@@ -385,18 +506,47 @@ describe('planShip', () => {
       for (const dir of [hello, card]) {
         await writeFile(join(dir, 'src', 'index.ts'), 'export const x = 1\n')
       }
-      await expect(
+      const { items } = await planShip({
+        workspace,
+        universe: s.universe,
+        envs: s.envs,
+        exec: realExec,
+        registry: fakeRegistry({}),
+        bump: 'patch',
+      })
+      expect(items.map((i) => [i.label, i.cascade, i.moved])).toEqual([
+        ['@acme/smoke.hello@1.0.1', undefined, undefined],
+        ['@acme/smoke.card@1.0.1', undefined, ['@acme/smoke.hello@1.0.1']],
+      ])
+      expect(items[1]!.manifest.dependencies).toEqual({
+        '@acme/smoke.hello': '1.0.1',
+      })
+    })
+
+    it('says whether a workspace copy of a dependent follows it', async () => {
+      const s = await setUp()
+      const hello = await shipped(s, 'hello', '1.0.0')
+      const card = await shipped(s, 'card', '1.0.0', {
+        dependencies: { '@acme/smoke.hello': '1.0.0' },
+      })
+      const workspace = await recordBases(s.workspace, {
+        'smoke.hello': '1.0.0',
+        'smoke.card': '1.0.0',
+      })
+      await writeFile(join(hello, 'src', 'index.ts'), 'export const x = 1\n')
+      const plan = () =>
         planShip({
           workspace,
           universe: s.universe,
           envs: s.envs,
           exec: realExec,
-          registry: fakeRegistry({ '@acme/smoke.hello': ['1.0.0'] }),
+          registry: fakeRegistry({}),
           bump: 'patch',
-        }),
-      ).rejects.toThrow(
-        'smoke.card pins @acme/smoke.hello@1.0.0, which this ship replaces with 1.0.1. Moving a pin between blocks in one ship is not implemented yet.',
-      )
+          select: [{ type: 'block', library: 'smoke', block: 'hello' }],
+        })
+      expect((await plan()).items[1]!.cascade).toEqual({ follows: card })
+      await writeFile(join(card, 'src', 'index.ts'), 'export const y = 1\n')
+      expect((await plan()).items[1]!.cascade).toEqual({ behind: '1.0.0' })
     })
 
     it('ignores what is not a block file', async () => {

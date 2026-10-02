@@ -1,7 +1,6 @@
 // Ship: verify, compare against bases, assign versions, three-way merge on
 // collision, create new versions of dependents, and write one commit.
-// So far a change that other blocks would cascade from stops the ship as not
-// implemented yet; an unchanged block is skipped.
+// An unchanged block is skipped.
 // Spec S1-S7, section 6 (Ship, Ship to scratch).
 
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -24,6 +23,8 @@ import {
   type Graph,
   loadGraph,
   newestVersion,
+  pinsOf,
+  versionKey,
 } from '../graph/index.ts'
 import {
   type BlockRef,
@@ -39,6 +40,7 @@ import {
   declaredDeps,
   findLibrary,
   type Library,
+  listLibraries,
   parseBlockManifest,
   sameBlockFiles,
   versionLabel,
@@ -106,6 +108,12 @@ export interface PlannedBlock {
   // The env the replaced version was built with, when it is not envId: the
   // block moves to another env (E3).
   readonly envFrom?: string
+  // Set for a version the cascade makes (S3), from the block's newest
+  // version: its workspace copy when that matches the newest version and so
+  // follows it, or the base a workspace copy that stays behind is on.
+  readonly cascade?: { readonly follows?: string; readonly behind?: string }
+  // Pins moved to versions this ship makes, as name@version (S3).
+  readonly moved?: readonly string[]
   // What the ship adds to the universe, and removes again if the commit
   // fails: a new block's whole directory, or a changed block's new version.
   readonly created: string
@@ -134,6 +142,12 @@ export interface ShipPlan {
   // Changes whose merge onto the newest version conflicts. Nothing ships
   // while there are any; ship writes them into the workspace to resolve.
   readonly conflicts: readonly WorkspaceMerge[]
+  // Blocks whose newest version pins an older version of a block this ship
+  // changes, so the cascade leaves them be (S3), with those pins.
+  readonly stayPut: readonly {
+    readonly label: string
+    readonly pins: readonly string[]
+  }[]
 }
 
 // The workspace blocks a ship covers: the named blocks and every block of
@@ -188,7 +202,8 @@ export interface PlanShipOptions {
 // the isolated build could not install.
 export async function planShip(opts: PlanShipOptions): Promise<ShipPlan> {
   const { workspace, universe } = opts
-  const blocks = selectBlocks(await listWorkspaceBlocks(workspace), opts.select)
+  const all = await listWorkspaceBlocks(workspace)
+  const blocks = selectBlocks(all, opts.select)
   const items: PlannedBlock[] = []
   const unchanged: string[] = []
   const behind: { key: string; base: string; newest: string }[] = []
@@ -241,12 +256,135 @@ export async function planShip(opts: PlanShipOptions): Promise<ShipPlan> {
     behind,
     caughtUp,
     conflicts,
+    stayPut: [],
   }
   if (conflicts.length > 0) return { ...plan, items: [] }
-  if (graph) checkDependents(items, graph)
-  await checkPins(items, opts)
-  return { ...plan, items: shipOrder(items) }
+  if (!graph) {
+    await checkPins(items, opts)
+    return { ...plan, items: shipOrder(items) }
+  }
+  const cascade = await planCascade(items, graph, all, opts)
+  const changeset = movePins([...items, ...cascade.items])
+  await checkPins(changeset, opts)
+  return { ...plan, items: shipOrder(changeset), stayPut: cascade.stayPut }
 }
+
+// Spec S3, E4. A new version of a block replaces it for every block whose
+// newest version pins it, transitively and across libraries: each gets a
+// patch from its newest version, keeping the env that version was built
+// with, so shipping one block never moves another to a new env. A workspace
+// copy of such a block follows it only when it is that newest version,
+// unchanged; any other copy is left behind for `ash update`.
+async function planCascade(
+  items: readonly PlannedBlock[],
+  graph: Graph,
+  workspaceBlocks: readonly WorkspaceBlock[],
+  opts: PlanShipOptions,
+): Promise<{
+  readonly items: PlannedBlock[]
+  readonly stayPut: ShipPlan['stayPut']
+}> {
+  const { workspace, universe } = opts
+  const replaced = items.flatMap((item) => {
+    const version = replacedVersion(item)
+    return version === undefined ? [] : [`${item.manifest.name}@${version}`]
+  })
+  const { cascaded, stayPut } = cascadeOf(graph, replaced)
+  const planned: PlannedBlock[] = []
+  for (const from of cascaded) {
+    const key = versionKey(from)
+    const version = bumpVersion(from.version, 'patch')
+    const target = join(from.library.dir, from.block, version)
+    if (await exists(target)) {
+      throw new AshError(`${key} already has ${version}, at ${target}`)
+    }
+    const envId = envForVersion(from, universe.config)
+    const { kind, builtWith: _builtWith, ...settings } = from.manifest.ashlar
+    findKind(findEnv(opts.envs, envId), kind)
+    const copy = workspaceBlocks.find((b) => b.key === key)
+    const base = workspace.config.bases[key]
+    const follows =
+      copy &&
+      base === from.version &&
+      !workspace.config.merging[key] &&
+      (await sameBlockFiles(copy.dir, from.dir))
+    planned.push({
+      key,
+      label: `${from.manifest.name}@${version}`,
+      library: from.library,
+      block: from.block,
+      source: from.dir,
+      version,
+      envId,
+      kind,
+      manifest: {
+        ...from.manifest,
+        version,
+        ashlar: { kind, ...settings, builtWith: envId },
+      },
+      target,
+      base: from.version,
+      created: target,
+      cascade: follows ? { follows: copy.dir } : copy ? { behind: base } : {},
+    })
+  }
+  const moving = new Set([
+    ...items.map((item) => item.key),
+    ...cascaded.map(versionKey),
+  ])
+  return {
+    items: planned,
+    stayPut: stayPut.map((v) => ({
+      label: versionLabel(v),
+      pins: pinsOf(graph.scope, v.manifest)
+        .filter((pin) => pin.key !== undefined && moving.has(pin.key))
+        .map((pin) => `${pin.name}@${pin.spec}`),
+    })),
+  }
+}
+
+// Spec S3. In every version the ship makes, a pin on a version it replaces
+// moves to the version replacing it: a dependent the cascade made, and a
+// block changed in the workspace too, so a block that is both ships once.
+function movePins(items: readonly PlannedBlock[]): PlannedBlock[] {
+  const replacement = new Map<string, string>()
+  for (const item of items) {
+    const version = replacedVersion(item)
+    if (version !== undefined) {
+      replacement.set(`${item.manifest.name}@${version}`, item.version)
+    }
+  }
+  return items.map((item) => {
+    const moved: string[] = []
+    const manifest: Record<string, unknown> = { ...item.manifest }
+    for (const field of DEPENDENCY_FIELDS) {
+      const deps = item.manifest[field]
+      if (!deps) continue
+      const next = Object.fromEntries(
+        Object.entries(deps).map(([name, spec]) => {
+          const to = replacement.get(`${name}@${spec}`)
+          if (to === undefined) return [name, spec]
+          moved.push(`${name}@${to}`)
+          return [name, to]
+        }),
+      )
+      manifest[field] = next
+    }
+    return moved.length === 0
+      ? item
+      : {
+          ...item,
+          manifest: manifest as BlockManifest,
+          moved: [...new Set(moved)],
+        }
+  })
+}
+
+const DEPENDENCY_FIELDS = [
+  'dependencies',
+  'peerDependencies',
+  'devDependencies',
+] as const
 
 // Dependencies first, the order publish pushes in (P6): a block that pins
 // another in the ship is verified after it, so it can install that build
@@ -406,25 +544,6 @@ async function planBlock(
   }
 }
 
-// Spec S2, S3. A new version of a block replaces it for every block whose
-// newest version pins it, and those need new versions too. Until ship makes
-// them, a change other blocks pin stops the ship rather than leaving them
-// behind on the version it replaces.
-function checkDependents(items: readonly PlannedBlock[], graph: Graph): void {
-  const changed = items.filter((item) => item.base !== undefined)
-  const { cascaded } = cascadeOf(
-    graph,
-    changed.map((item) => `${item.manifest.name}@${replacedVersion(item)}`),
-  )
-  if (cascaded.length === 0) return
-  const pinned = changed
-    .map((item) => `${item.key}@${replacedVersion(item)}`)
-    .join(', ')
-  throw new AshError(
-    `${pinned} would need new versions of the blocks that depend on it: ${cascaded.map(versionLabel).join(', ')}. Shipping a change other blocks depend on is not implemented yet.`,
-  )
-}
-
 // Spec S7. The isolated build installs universe pins from the registry, so
 // each must be in the universe and already published, unless it is the
 // version another block in this ship gets: that one installs from the build
@@ -445,11 +564,6 @@ async function checkPins(
       if (other && other.base === undefined) {
         throw new AshError(
           `${item.key} pins ${name}@${spec}, but ${key} is new in this ship and gets ${other.version}. Pin that version.`,
-        )
-      }
-      if (other && replacedVersion(other) === spec) {
-        throw new AshError(
-          `${item.key} pins ${name}@${spec}, which this ship replaces with ${other.version}. Moving a pin between blocks in one ship is not implemented yet.`,
         )
       }
       const [library, block] = key.split('.')
@@ -589,17 +703,20 @@ export async function recordShipped(
   plan: ShipPlan,
   workspace: Workspace,
 ): Promise<Workspace> {
+  const bases: Record<string, string> = {}
   for (const item of plan.items) {
-    if (item.merged) await writeMerge(item.merged.result, item.source)
-    await writeJson(join(item.source, 'package.json'), item.manifest)
+    // A cascaded version's source is its predecessor in the universe, which
+    // never changes (U4); only a workspace copy that follows it is written.
+    const dir = item.cascade ? item.cascade.follows : item.source
+    if (dir === undefined) continue
+    if (item.merged) await writeMerge(item.merged.result, dir)
+    await writeJson(join(dir, 'package.json'), item.manifest)
+    bases[item.key] = item.version
   }
   const resolved = plan.items.filter(
     (item) => workspace.config.merging[item.key],
   )
-  let recorded = await recordBases(
-    workspace,
-    Object.fromEntries(plan.items.map((item) => [item.key, item.version])),
-  )
+  let recorded = await recordBases(workspace, bases)
   if (resolved.length > 0) {
     recorded = await recordMerging(
       recorded,
@@ -611,9 +728,22 @@ export async function recordShipped(
 }
 
 function commitMessage(items: readonly PlannedBlock[]): string {
-  if (items.length === 1) return `Ship ${items[0]!.label}`
-  const list = items.map((item) => `- ${item.label}`).join('\n')
-  return `Ship ${items.length} blocks\n\n${list}`
+  const own = items.filter((item) => !item.cascade)
+  const cascaded = items.filter((item) => item.cascade)
+  const list = (of: readonly PlannedBlock[]) =>
+    of.map((item) => `- ${item.label}`).join('\n')
+  const subject =
+    own.length === 1 ? `Ship ${own[0]!.label}` : `Ship ${own.length} blocks`
+  const body = own.length === 1 ? [] : [list(own)]
+  if (cascaded.length > 0) {
+    const dependents = cascaded.length === 1 ? 'dependent' : 'dependents'
+    return [
+      `${subject} and ${cascaded.length} ${dependents}`,
+      ...body,
+      `New versions of the blocks that depend on ${own.length === 1 ? 'it' : 'them'}:\n${list(cascaded)}`,
+    ].join('\n\n')
+  }
+  return [subject, ...body].join('\n\n')
 }
 
 export type ShipEvent =
@@ -653,13 +783,12 @@ export interface ShipResult {
 // behind and how to finish.
 export async function ship(opts: ShipOptions): Promise<ShipResult> {
   const { exec, onEvent } = opts
-  const chosen = selectBlocks(
-    await listWorkspaceBlocks(opts.workspace),
-    opts.select,
-  )
+  // Fails early on a bad selection, before the network.
+  selectBlocks(await listWorkspaceBlocks(opts.workspace), opts.select)
+  // Every library: the cascade can reach any of them (V8).
   const { universe, upstream } = await syncUniverse(opts.universe, {
     exec,
-    paths: [...new Set(chosen.map((b) => b.library))],
+    paths: (await listLibraries(opts.universe)).map((l) => l.name),
     onEvent,
   })
   const registry = opts.registryFor(universe)
