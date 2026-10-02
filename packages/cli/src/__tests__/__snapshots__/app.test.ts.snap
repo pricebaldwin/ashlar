@@ -59,16 +59,16 @@ ARGUMENTS
 
 exports[`app > keeps the documented surface stable > ash graph 1`] = `
 "USAGE
-  ash graph <query>
+  ash graph [<block>]
   ash graph --help
 
-Query the dependency graph across libraries
+Show blocks, what they pin, and what pins them, across libraries
 
 FLAGS
   -h --help  Print help information and exit
 
 ARGUMENTS
-  query  Graph query
+  [block]  library.block[@version], or a library for its blocks; every block by default
 "
 `;
 

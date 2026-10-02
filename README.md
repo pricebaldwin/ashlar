@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash ship`, and `ash publish` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash ship`, `ash publish`, and `ash graph` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -99,6 +99,19 @@ ash create card ui.panel       # starts from ui.card's files and dependencies
 ```
 
 The template lands in the universe at `_templates/card/` in one commit, and teammates get it through git. It keeps the block's files, its `package.json` dependencies, and its kind; `ash create` gives the new block its own name. A template only seeds new blocks, so it never changes a block that has shipped. To change one, edit the block and rerun with `--replace`. A template can't take a kind's name (`node`), and `ash template list` leaves out any whose kind the library's env lacks, saying so. `ash create` reads templates from your local copy of the universe, so one a teammate just pushed appears after your next `ash ship`, `ash library create`, or `ash template create` pulls.
+
+### See what depends on what
+
+`ash graph` reads the universe, from any directory, and shows how its blocks pin each other:
+
+```
+ash graph                  # every block, at its newest version
+ash graph ui               # the blocks of one library
+ash graph ui.button        # its newest version: what it pins, what pins it, what a change would cascade to
+ash graph ui.button@1.0.0  # an older version: what it pins and what pins it
+```
+
+A block's newest version is its highest, leaving out prereleases. Shipping a change to a block makes a new version of every block whose newest version pins it, and of every block pinning one of those, across libraries; a block pinned to an older version stays where it is, and `ash graph` names it. Ship can't change a shipped block yet, so nothing cascades today, but the graph already shows what will. Third-party dependencies show as their blocks declare them, as ranges, since version directories keep no lockfile.
 
 ### Publish
 

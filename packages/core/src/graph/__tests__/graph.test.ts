@@ -9,6 +9,7 @@ import {
   loadGraph,
   newestVersion,
   pinsOf,
+  viewBlock,
 } from '../index.ts'
 
 // Writes versions as "library.block@version", each pinning the listed
@@ -221,5 +222,51 @@ describe('cascadeOf', () => {
       cascaded: [],
       stayPut: [],
     })
+  })
+})
+
+describe('viewBlock', () => {
+  it('shows the newest version both ways, with its cascade', async () => {
+    const universe = await universeOf({
+      'ui.button@1.0.0': [],
+      'ui.button@1.0.1': [],
+      'ui.card@1.0.0': ['ui.button@1.0.1'],
+    })
+    await writeVersion(universe, 'ui', 'tests', '1.0.0', {
+      manifest: { devDependencies: { '@test/ui.button': '1.0.1' } },
+    })
+    const view = viewBlock(await loadGraph(universe), 'ui.button')
+    expect(view.version.version).toBe('1.0.1')
+    expect(
+      view.pinnedBy.map((p) => [versionLabel(p.version), p.field]),
+    ).toEqual([
+      ['@test/ui.card@1.0.0', 'dependencies'],
+      ['@test/ui.tests@1.0.0', 'devDependencies'],
+    ])
+    expect(labels(view.cascade!.cascaded)).toEqual([
+      '@test/ui.card@1.0.0',
+      '@test/ui.tests@1.0.0',
+    ])
+  })
+
+  it('has no cascade for an older version, and falls back to a prerelease', async () => {
+    const graph = await loadGraph(
+      await universeOf({
+        'ui.button@1.0.0': [],
+        'ui.button@1.0.1': [],
+        'ui.chip@0.1.0-rc.1': [],
+      }),
+    )
+    expect(viewBlock(graph, 'ui.button', '1.0.0').cascade).toBeUndefined()
+    const chip = viewBlock(graph, 'ui.chip')
+    expect(chip.version.version).toBe('0.1.0-rc.1')
+    expect(chip.newest).toBeUndefined()
+    expect(chip.cascade).toBeUndefined()
+    expect(() => viewBlock(graph, 'ui.button', '9.0.0')).toThrow(
+      'ui.button has no version 9.0.0. It has 1.0.0, 1.0.1.',
+    )
+    expect(() => viewBlock(graph, 'ui.nope')).toThrow(
+      'ui.nope is not in the universe',
+    )
   })
 })

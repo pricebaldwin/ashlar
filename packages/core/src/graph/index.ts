@@ -7,6 +7,7 @@
 // Spec G1-G4, S3, S5.
 
 import { compare, prerelease } from 'semver'
+import { AshError } from '../errors.ts'
 import { blockKey } from '../identity/index.ts'
 import {
   type BlockManifest,
@@ -163,4 +164,58 @@ export function cascadeOf(graph: Graph, replaced: Iterable<string>): Cascade {
   const byLabel = (a: BlockVersion, b: BlockVersion) =>
     versionLabel(a).localeCompare(versionLabel(b))
   return { cascaded: cascaded.sort(byLabel), stayPut: stayPut.sort(byLabel) }
+}
+
+export interface PinnedBy {
+  readonly version: BlockVersion
+  readonly field: DependencyField
+}
+
+export interface BlockView {
+  readonly version: BlockVersion
+  // Every version of the block, lowest first.
+  readonly versions: readonly BlockVersion[]
+  // Undefined when the block has only prereleases.
+  readonly newest?: BlockVersion
+  readonly pins: readonly Pin[]
+  readonly pinnedBy: readonly PinnedBy[]
+  // What a change shipped to the block would move (S3), when this is its
+  // newest version.
+  readonly cascade?: Cascade
+}
+
+// One block version in the graph, both ways (G4): what it pins and what pins
+// it. With no version, its newest, or its highest when it has only
+// prereleases.
+export function viewBlock(
+  graph: Graph,
+  key: string,
+  version?: string,
+): BlockView {
+  const versions = graph.blocks.get(key)
+  if (!versions) throw new AshError(`${key} is not in the universe`)
+  const newest = newestVersion(graph, key)
+  const chosen =
+    version === undefined
+      ? (newest ?? versions.at(-1)!)
+      : versions.find((v) => v.version === version)
+  if (!chosen) {
+    const list = versions.map((v) => v.version).join(', ')
+    throw new AshError(`${key} has no version ${version}. It has ${list}.`)
+  }
+  const label = versionLabel(chosen)
+  const pinnedBy = dependentsOf(graph, label).map((dependent) => ({
+    version: dependent,
+    field: pinsOf(graph.scope, dependent.manifest).find(
+      (pin) => `${pin.name}@${pin.spec}` === label,
+    )!.field,
+  }))
+  return {
+    version: chosen,
+    versions,
+    newest,
+    pins: pinsOf(graph.scope, chosen.manifest),
+    pinnedBy,
+    cascade: chosen === newest ? cascadeOf(graph, [label]) : undefined,
+  }
 }
