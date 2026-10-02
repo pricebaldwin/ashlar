@@ -22,6 +22,8 @@ export const sharedKind = tsKind({
 `,
   },
   checkImports: true,
+  // Shared code runs anywhere only if what it pins does too.
+  mayPin: ['shared'],
   // The same starting point as node: one function and its test.
   template: nodeKind.template,
 })

@@ -22,6 +22,7 @@ export const nodeKind = tsKind({
 }
 `,
   },
+  mayPin: ['node', 'shared'],
   template: ({ name }) => ({
     'src/index.ts': `// ${name}
 

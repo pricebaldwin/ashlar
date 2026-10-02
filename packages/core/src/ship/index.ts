@@ -17,6 +17,7 @@ import {
 import { AshError } from '../errors.ts'
 import type { Exec } from '../exec/index.ts'
 import { exists, readJson, writeJson } from '../files.ts'
+import { kindPinProblem } from '../deps/index.ts'
 import { commitPaths, unstagePaths } from '../git/index.ts'
 import {
   cascadeOf,
@@ -549,34 +550,60 @@ async function planBlock(
 // Spec S7. The isolated build installs universe pins from the registry, so
 // each must be in the universe and already published, unless it is the
 // version another block in this ship gets: that one installs from the build
-// the ship verified first (open question 19).
+// the ship verified first (open question 19). And a block's kind must allow
+// the kind of each block it pins at runtime (open question 13); its
+// devDependencies never reach a consumer, so they are not held to that.
 async function checkPins(
   items: readonly PlannedBlock[],
   opts: PlanShipOptions,
 ): Promise<void> {
   const { universe, registry } = opts
-  const prefix = `${universe.config.scope}/`
+  const { scope } = universe.config
   const shipping = new Map(items.map((i) => [i.key, i]))
   for (const item of items) {
-    for (const [name, spec] of declaredDeps(item.manifest)) {
-      if (!name.startsWith(prefix)) continue
-      const key = name.slice(prefix.length)
+    // A cascaded version only follows the pins its predecessor had, so, as
+    // with its env (E4), it is not held to rules made since.
+    const env = item.cascade ? undefined : findEnv(opts.envs, item.envId)
+    for (const pin of pinsOf(scope, item.manifest)) {
+      if (pin.key === undefined) continue
+      const { name, spec, key } = pin
+      const label = `${name}@${spec}`
+      const checkKind = (pinnedKind: string) => {
+        if (!env || pin.field === 'devDependencies') return
+        const problem = kindPinProblem({
+          key: item.key,
+          env,
+          kind: item.kind,
+          pin: label,
+          pinnedKind,
+        })
+        if (problem) throw new AshError(problem)
+      }
       const other = shipping.get(key)
-      if (other?.version === spec) continue
+      if (other?.version === spec) {
+        checkKind(other.kind)
+        continue
+      }
       if (other && other.base === undefined) {
         throw new AshError(
-          `${item.key} pins ${name}@${spec}, but ${key} is new in this ship and gets ${other.version}. Pin that version.`,
+          `${item.key} pins ${label}, but ${key} is new in this ship and gets ${other.version}. Pin that version.`,
         )
       }
       const [library, block] = key.split('.')
-      if (!(await exists(join(universe.root, library!, block!, spec)))) {
+      const dir = join(universe.root, library!, block!, spec)
+      if (!(await exists(dir))) {
         throw new AshError(
-          `${item.key} pins ${name}@${spec}, which is not in the universe`,
+          `${item.key} pins ${label}, which is not in the universe`,
         )
       }
+      const file = join(dir, 'package.json')
+      checkKind(
+        parseBlockManifest(await readJson(file), file, { name, version: spec })
+          .ashlar.kind,
+      )
       if (!(await registry.info(name)).versions.has(spec)) {
         throw new AshError(
-          `${item.key} pins ${name}@${spec}, which ${registry.url} does not have yet. Run \`ash publish\` first.`,
+          `${item.key} pins ${label}, which ${registry.url} does not have yet. Run \`ash publish\` first.`,
         )
       }
     }

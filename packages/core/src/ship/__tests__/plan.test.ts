@@ -18,6 +18,7 @@ import {
   writeVersion,
 } from '../../testing.ts'
 import {
+  addBlocks,
   createBlock,
   initWorkspace,
   recordBases,
@@ -620,6 +621,133 @@ describe('planShip', () => {
         bump: 'patch',
       }),
     ).rejects.toThrow('has no kind "rust"')
+  })
+
+  describe('kind rules (open question 13)', () => {
+    // testEnv's node kind, offered as three kinds with env-default's rules.
+    function rulesEnv(): Env {
+      const node = testEnv().kinds.node!
+      return {
+        id: TEST_ENV_ID,
+        kinds: {
+          node: { ...node, mayPin: ['node', 'shared'] },
+          shared: { ...node, mayPin: ['shared'] },
+          'react-client': { ...node, mayPin: ['react-client', 'shared'] },
+        },
+      }
+    }
+
+    async function pinning(
+      kind: string,
+      dependencies: Record<string, string>,
+      field = 'dependencies',
+    ) {
+      const { universe, workspace, create } = await setUp()
+      const envs = [rulesEnv()]
+      await writeVersion(universe, 'smoke', 'server', '1.0.0', { kind: 'node' })
+      await writeVersion(universe, 'smoke', 'rules', '1.0.0', {
+        kind: 'shared',
+      })
+      const { dir } = await create('smoke', 'board')
+      await editManifest(dir, {
+        [field]: dependencies,
+        ashlar: { kind },
+      })
+      return {
+        universe,
+        plan: () =>
+          planShip({
+            workspace,
+            universe,
+            envs,
+            exec: realExec,
+            registry: fakeRegistry({
+              '@acme/smoke.server': ['1.0.0'],
+              '@acme/smoke.rules': ['1.0.0'],
+            }),
+            bump: 'patch',
+          }),
+      }
+    }
+
+    it('refuses a pin the kind does not allow, before building', async () => {
+      const { plan } = await pinning('react-client', {
+        '@acme/smoke.server': '1.0.0',
+      })
+      await expect(plan()).rejects.toThrow(
+        'smoke.board (react-client) pins @acme/smoke.server@1.0.0, a node block. react-client blocks may pin only react-client and shared blocks (@ashlar/env-test@1.0.0). Move what both need into a shared block.',
+      )
+    })
+
+    it('allows a pin the kind allows, and any devDependency', async () => {
+      const allowed = await pinning('react-client', {
+        '@acme/smoke.rules': '1.0.0',
+      })
+      expect((await allowed.plan()).items).toHaveLength(1)
+      const dev = await pinning(
+        'shared',
+        { '@acme/smoke.server': '1.0.0' },
+        'devDependencies',
+      )
+      expect((await dev.plan()).items).toHaveLength(1)
+    })
+
+    it('reads the kind of a block in the same ship from the workspace', async () => {
+      const { universe, workspace, create } = await setUp()
+      const lib = await create('smoke', 'lib')
+      await editManifest(lib.dir, { ashlar: { kind: 'node' } })
+      const board = await create('smoke', 'board')
+      await editManifest(board.dir, {
+        dependencies: { '@acme/smoke.lib': '0.0.1' },
+        ashlar: { kind: 'shared' },
+      })
+      await expect(
+        planShip({
+          workspace,
+          universe,
+          envs: [rulesEnv()],
+          exec: realExec,
+          registry: fakeRegistry({}),
+          bump: 'patch',
+        }),
+      ).rejects.toThrow(
+        'smoke.board (shared) pins @acme/smoke.lib@0.0.1, a node block.',
+      )
+    })
+
+    it('never holds a cascaded version to a rule its predecessor broke', async () => {
+      const { universe, workspace } = await setUp()
+      await writeVersion(universe, 'smoke', 'server', '1.0.0', {
+        kind: 'node',
+        files: { 'src/index.ts': '// server\n' },
+      })
+      // Written before the rule existed: a component pinning Node code.
+      await writeVersion(universe, 'smoke', 'board', '1.0.0', {
+        kind: 'react-client',
+        manifest: { dependencies: { '@acme/smoke.server': '1.0.0' } },
+      })
+      const added = await addBlocks({
+        workspace,
+        universe,
+        ref: { type: 'block', library: 'smoke', block: 'server' },
+      })
+      await writeFile(
+        join(workspace.root, 'blocks', 'smoke', 'server', 'src', 'index.ts'),
+        '// changed\n',
+      )
+      const plan = await planShip({
+        workspace: added.workspace,
+        universe,
+        envs: [rulesEnv()],
+        exec: realExec,
+        registry: fakeRegistry({}),
+        bump: 'patch',
+      })
+      expect(plan.items.map((i) => i.label)).toEqual([
+        '@acme/smoke.server@1.0.1',
+        '@acme/smoke.board@1.0.1',
+      ])
+    })
   })
 
   describe('pins (spec S7)', () => {

@@ -60,6 +60,8 @@ afterEach(() => {
     'react-dom': `^${TOOLCHAIN['react-dom']}`,
   },
   checkImports: true,
+  // Never Node code in the browser: shared code, or other components.
+  mayPin: ['react-client', 'shared'],
   template: ({ name }) => ({
     'src/index.ts': `// ${name}
 

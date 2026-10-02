@@ -24,6 +24,10 @@ export interface Kind {
   // Runs after build, in the same isolated directory, before a version ships
   // (spec B3). Publish runs build only.
   readonly test: readonly Task[]
+  // The kinds of block this kind may pin, so code for one runtime never
+  // reaches another (open question 13). Undefined means any. A policy for new
+  // versions, not build output: no recorded version builds differently.
+  readonly mayPin?: readonly string[]
   // The source files `ash create` writes for a new block, by path relative to
   // the block. Core writes the block's package.json itself.
   template(ctx: TemplateContext): Readonly<Record<string, string>>

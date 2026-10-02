@@ -65,11 +65,13 @@ ash ship                       # builds and tests in isolation, commits, publish
 
 The kind decides how a block is built and tested, and what it may use. The default env offers:
 
-| Kind           | For                                                   | Compile errors                                                          | Tests                                                                   |
-| -------------- | ----------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `node`         | code that runs on Node 24                             | none beyond TypeScript's own                                            | vitest in Node, `src/**/*.test.ts`                                      |
-| `shared`       | code that runs anywhere, so any other kind can use it | any Node or browser API, including `process`, `console`, timers, `URL`  | vitest in Node, `src/**/*.test.ts`                                      |
-| `react-client` | React components for the browser                      | any Node API, and any import of a file that is not TypeScript, like CSS | vitest in jsdom with Testing Library, `src/**/*.test.ts` or `.test.tsx` |
+| Kind           | For                                                   | May pin                  | Compile errors                                                          | Tests                                                                   |
+| -------------- | ----------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `node`         | code that runs on Node 24                             | `node`, `shared`         | none beyond TypeScript's own                                            | vitest in Node, `src/**/*.test.ts`                                      |
+| `shared`       | code that runs anywhere, so any other kind can use it | `shared`                 | any Node or browser API, including `process`, `console`, timers, `URL`  | vitest in Node, `src/**/*.test.ts`                                      |
+| `react-client` | React components for the browser                      | `react-client`, `shared` | any Node API, and any import of a file that is not TypeScript, like CSS | vitest in jsdom with Testing Library, `src/**/*.test.ts` or `.test.tsx` |
+
+"May pin" is which kinds of block a block's `dependencies` and `peerDependencies` may name, so Node code never ends up in a browser bundle or in code meant to run anywhere. Ship and `ash test --isolated` refuse a pin that breaks it before building anything, and say to move what both sides need into a `shared` block. A devDependency, used only by a block's own tests, may pin any kind.
 
 Every kind starts at `src/index.ts`, compiles with tsc to ESM and `.d.ts`, and needs at least one test.
 

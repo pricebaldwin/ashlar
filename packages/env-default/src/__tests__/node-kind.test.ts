@@ -20,6 +20,18 @@ describe('envDefault', () => {
       'react-client',
     ])
   })
+
+  it('keeps Node code out of the browser and out of shared code', () => {
+    expect(
+      Object.fromEntries(
+        Object.entries(envDefault.kinds).map(([name, k]) => [name, k.mayPin]),
+      ),
+    ).toEqual({
+      node: ['node', 'shared'],
+      shared: ['shared'],
+      'react-client': ['react-client', 'shared'],
+    })
+  })
 })
 
 const node = envDefault.kinds.node!

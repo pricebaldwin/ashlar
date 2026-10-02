@@ -30,6 +30,9 @@ export interface TsKindOptions {
   // Fails the compile when the output imports a relative path that is not in
   // dist/, like a CSS file tsc does not copy. Node predates it (spec E8).
   readonly checkImports?: boolean
+  // The kinds of block this kind may pin (open question 13). A policy for
+  // new versions, not build output, so it can join an env version.
+  readonly mayPin?: readonly string[]
   readonly template: Kind['template']
 }
 
@@ -168,6 +171,7 @@ export function tsKind(opts: TsKindOptions): Kind {
     description: opts.description,
     build: [install, compile, manifest],
     test: [test],
+    ...(opts.mayPin && { mayPin: opts.mayPin }),
     template: opts.template,
   }
 }
