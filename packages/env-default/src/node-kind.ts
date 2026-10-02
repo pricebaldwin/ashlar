@@ -3,7 +3,12 @@
 import { toolchain } from './toolchain.ts'
 import { COMPILER_OPTIONS, tsKind } from './ts-kind.ts'
 
-export const NODE_TOOLCHAIN = toolchain('typescript', '@types/node', 'vitest')
+export const NODE_TOOLCHAIN = toolchain(
+  'typescript',
+  '@types/node',
+  'vitest',
+  'vite',
+)
 
 export const nodeKind = tsKind({
   name: 'node',

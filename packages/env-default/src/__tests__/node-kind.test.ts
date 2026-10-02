@@ -195,9 +195,10 @@ describe('what the node kind writes', () => {
         },
         "devDependencies": {
           "fast-check": "4.0.0",
-          "typescript": "6.0.3",
+          "typescript": "7.0.2",
           "@types/node": "24.19.0",
-          "vitest": "4.1.11"
+          "vitest": "5.0.3",
+          "vite": "8.3.1"
         },
         "ashlar": {
           "kind": "node"
