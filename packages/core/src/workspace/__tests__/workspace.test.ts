@@ -3,7 +3,11 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Env } from '../../env/index.ts'
 import { realExec } from '../../exec/index.ts'
-import { createLibrary, listBlockFiles } from '../../library/index.ts'
+import {
+  createLibrary,
+  listBlockFiles,
+  sameBlockFiles,
+} from '../../library/index.ts'
 import {
   makeUniverse,
   TEST_ENV_ID,
@@ -12,6 +16,7 @@ import {
   writeVersion,
 } from '../../testing.ts'
 import {
+  addBlocks,
   checkNewBlock,
   createBlock,
   initWorkspace,
@@ -340,5 +345,37 @@ describe('createBlock', () => {
     await expect(createBlock({ ...opts, block: 'hello' })).rejects.toThrow(
       'smoke.hello already exists in this workspace',
     )
+  })
+})
+
+describe('addBlocks', () => {
+  it("adds each block's newest version as it is and records the bases", async () => {
+    const universe = await makeUniverse({ libraries: ['ui'] })
+    await writeVersion(universe, 'ui', 'button', '1.9.0')
+    const newest = await writeVersion(universe, 'ui', 'button', '1.10.0', {
+      files: { 'src/index.ts': 'export {}\n', '.cache/x': 'tool state' },
+    })
+    await writeVersion(universe, 'ui', 'card', '1.0.0')
+    const { workspace } = await initWorkspace({
+      dir: await tempDir(),
+      universe,
+    })
+    const result = await addBlocks({
+      workspace,
+      universe,
+      ref: { type: 'library', library: 'ui' },
+    })
+    expect(result.added.map((b) => [b.key, b.version.version])).toEqual([
+      ['ui.button', '1.10.0'],
+      ['ui.card', '1.0.0'],
+    ])
+    expect(result.skipped).toEqual([])
+    expect(result.workspace.config.bases).toEqual({
+      'ui.button': '1.10.0',
+      'ui.card': '1.0.0',
+    })
+    const dir = join(workspace.root, 'blocks', 'ui', 'button')
+    expect(await listBlockFiles(dir)).toEqual(['package.json', 'src/index.ts'])
+    expect(await sameBlockFiles(dir, newest)).toBe(true)
   })
 })

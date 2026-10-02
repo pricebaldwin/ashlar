@@ -9,15 +9,22 @@ import { dirname, join, resolve } from 'node:path'
 import { type Env, findKind, newBlockEnv } from '../env/index.ts'
 import { AshError } from '../errors.ts'
 import { exists, isRecord, readJson, writeJson } from '../files.ts'
+import { loadGraph, newestVersion } from '../graph/index.ts'
 import {
+  type BlockRef,
   blockKey,
   FIRST_BASE,
+  formatBlockRef,
   isExactVersion,
   isValidName,
   isValidScope,
   packageName,
 } from '../identity/index.ts'
-import { findLibrary } from '../library/index.ts'
+import {
+  type BlockVersion,
+  copyBlockFiles,
+  findLibrary,
+} from '../library/index.ts'
 import { copyTemplate, findTemplate, type Template } from '../template/index.ts'
 import { findUniverseRoot, type Universe } from '../universe/index.ts'
 
@@ -284,6 +291,112 @@ export async function createBlock(
     throw error
   }
   return { dir, name, kind, envId: env.id, template }
+}
+
+export interface AddedBlock {
+  // library.block
+  readonly key: string
+  readonly version: BlockVersion
+  readonly dir: string
+  // The block's newest version, when the one added is older: a change to it
+  // ships merged onto that (S5).
+  readonly newest?: string
+}
+
+export interface AddResult {
+  readonly added: readonly AddedBlock[]
+  // Blocks of a library left out, with why: already in the workspace, or no
+  // stable version to add.
+  readonly skipped: readonly { readonly key: string; readonly why: string }[]
+  readonly workspace: Workspace
+}
+
+// Spec section 6 (Add), W6. Copies a version's files into the workspace as
+// they are, package.json included, so the block matches its base until it is
+// changed, and records that version as its base. A block defaults to its
+// newest version; a library adds the newest of each of its blocks, leaving
+// out those the workspace has. Reads the local checkout without fetching,
+// like create: an out-of-date base only means a merge when it ships.
+export async function addBlocks(opts: {
+  readonly workspace: Workspace
+  readonly universe: Universe
+  readonly ref: BlockRef
+}): Promise<AddResult> {
+  const { workspace, universe, ref } = opts
+  const graph = await loadGraph(universe)
+  const chosen: BlockVersion[] = []
+  const skipped: { key: string; why: string }[] = []
+  if (ref.type === 'library') {
+    await findLibrary(universe, ref.library)
+    const keys = [...graph.blocks.keys()]
+      .filter((key) => key.startsWith(`${ref.library}.`))
+      .sort()
+    if (keys.length === 0) {
+      throw new AshError(`library ${ref.library} has no blocks yet`)
+    }
+    for (const key of keys) {
+      const newest = newestVersion(graph, key)
+      const [library, block] = key.split('.') as [string, string]
+      if (await exists(blockDir(workspace, library, block))) {
+        skipped.push({ key, why: 'already in this workspace' })
+      } else if (!newest) {
+        skipped.push({ key, why: 'has only prereleases; add one by version' })
+      } else {
+        chosen.push(newest)
+      }
+    }
+  } else {
+    const key = blockKey(ref.library, ref.block)
+    const versions = graph.blocks.get(key)
+    if (!versions) {
+      throw new AshError(
+        `${key} is not in the universe at ${universe.root}. Start a new block with \`ash create\`.`,
+      )
+    }
+    const dir = blockDir(workspace, ref.library, ref.block)
+    if (await exists(dir)) {
+      throw new AshError(`${key} is already in this workspace at ${dir}`)
+    }
+    const list = versions.map((v) => v.version).join(', ')
+    const version =
+      ref.version === undefined
+        ? newestVersion(graph, key)
+        : versions.find((v) => v.version === ref.version)
+    if (!version) {
+      throw new AshError(
+        ref.version === undefined
+          ? `${key} has only prereleases (${list}). Add one by version, like ${formatBlockRef({ ...ref, version: versions.at(-1)!.version })}.`
+          : `${key} has no version ${ref.version}. It has ${list}.`,
+      )
+    }
+    chosen.push(version)
+  }
+
+  const added: AddedBlock[] = []
+  try {
+    for (const version of chosen) {
+      const key = blockKey(version.library.name, version.block)
+      const dir = blockDir(workspace, version.library.name, version.block)
+      const newest = newestVersion(graph, key)
+      added.push({
+        key,
+        version,
+        dir,
+        newest: newest && newest !== version ? newest.version : undefined,
+      })
+      await copyBlockFiles(version.dir, dir)
+    }
+  } catch (error) {
+    for (const block of added) {
+      await rm(block.dir, { recursive: true, force: true })
+    }
+    throw error
+  }
+  const updated = await recordBases(
+    workspace,
+    Object.fromEntries(added.map((b) => [b.key, b.version.version])),
+  )
+  return { added, skipped, workspace: updated }
 }
 
 // Records where blocks came from (spec W6), keeping every other base and

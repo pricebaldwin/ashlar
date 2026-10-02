@@ -11,7 +11,7 @@ FLAGS
   -h --help  Print help information and exit
 
 ARGUMENTS
-  block[@version]  library.block, or a library for all its blocks; latest version by default
+  block[@version]  library.block, or a library for all its blocks; newest version by default
 "
 `;
 

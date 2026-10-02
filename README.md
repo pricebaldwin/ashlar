@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash ship`, `ash publish`, and `ash graph` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash ship`, `ash publish`, and `ash graph` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -88,6 +88,16 @@ Not supported yet:
 - Shipping a change to a block that has already shipped. Ship stops with `not implemented yet` rather than leave the change out.
 - A new block that pins another block new in the same ship. Ship the first, then pin the version it got.
 - A pin on a universe block that is not published yet. Ship refuses it before building and says to run `ash publish`.
+
+### Work on a block that has shipped
+
+```
+ash add smoke.hello            # its newest version, into blocks/smoke/hello/
+ash add smoke.hello@0.0.1      # a version of your choice
+ash add smoke                  # the newest version of every block in the library
+```
+
+`ash add` copies the version from your local copy of the universe exactly as it is, `package.json` included, and records it as the block's base, so `ash ship` finds nothing to do until you change it. It does not fetch, so a block someone else just shipped appears after your next command that pulls. Shipping a change to a block that has shipped is not supported yet.
 
 ### Templates of your own
 
