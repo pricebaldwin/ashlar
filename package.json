@@ -23,11 +23,11 @@
     "check": "pnpm typecheck && oxlint"
   },
   "devDependencies": {
-    "typescript": "^6.0.2",
-    "oxlint": "^1.78.0",
+    "@types/node": "^24.19.0",
+    "oxlint": "^1.86.0",
     "prettier": "^3.9.6",
-    "vitest": "^4.1.10",
-    "@types/node": "^22.10.2",
-    "tsx": "^4.21.0"
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3"
   }
 }
