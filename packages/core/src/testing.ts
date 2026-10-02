@@ -2,9 +2,16 @@
 // part of the public API: exported as @ashlar/core/testing so other packages'
 // tests can build fixtures the same way.
 
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { Env } from './env/index.ts'
 import { AshError } from './errors.ts'
 import { realExec, run } from './exec/index.ts'
@@ -142,8 +149,13 @@ export async function cloneRemote(remote: string): Promise<string> {
 }
 
 // A registry in memory: `have` lists the versions it holds, and `pushed`
-// and `asked` record what was published and looked up.
-export type FakeRegistry = Registry & { pushed: string[]; asked: string[] }
+// and `asked` record what was published and looked up. `tarballs` maps
+// name@version to a tarball on disk, for downloads.
+export type FakeRegistry = Registry & {
+  pushed: string[]
+  asked: string[]
+  tarballs: Map<string, string>
+}
 
 export function fakeRegistry(
   have: Record<string, string[]>,
@@ -151,13 +163,23 @@ export function fakeRegistry(
 ): FakeRegistry {
   const pushed: string[] = []
   const asked: string[] = []
+  const tarballs = new Map<string, string>()
   return {
     url: 'http://fake.invalid/',
     pushed,
     asked,
+    tarballs,
     async info(name) {
       asked.push(name)
       return { versions: new Set(have[name] ?? []), latest: latest[name] }
+    },
+    async download(name, version, dest) {
+      const from = tarballs.get(`${name}@${version}`)
+      if (!from) throw new AshError(`${name}@${version} is not in this fake`)
+      await mkdir(dest, { recursive: true })
+      const to = join(dest, basename(from))
+      await copyFile(from, to)
+      return to
     },
     async publish(dir, { tag }) {
       const manifest = JSON.parse(

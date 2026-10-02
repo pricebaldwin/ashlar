@@ -4,6 +4,7 @@
 // publishes scratch. Spec P1-P6.
 
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { compare, gt, prerelease } from 'semver'
 import { runIsolated } from '../build/index.ts'
 import { envForVersion, findEnv, findKind, type Env } from '../env/index.ts'
@@ -32,6 +33,8 @@ export interface PackageInfo {
 export interface Registry {
   readonly url: string
   info(name: string): Promise<PackageInfo>
+  // Saves one published version's tarball in `dest` and returns its path.
+  download(name: string, version: string, dest: string): Promise<string>
   // Publishes the package in a directory under a dist-tag.
   publish(dir: string, opts: { readonly tag: string }): Promise<void>
 }
@@ -82,6 +85,23 @@ export function npmRegistry(url: string, scope: string, exec: Exec): Registry {
         latest: typeof latest === 'string' ? latest : undefined,
       }
     },
+    async download(name, version, dest) {
+      const result = await run(
+        exec,
+        'npm',
+        [
+          'pack',
+          `${name}@${version}`,
+          '--json',
+          '--ignore-scripts',
+          '--pack-destination',
+          dest,
+          ...target,
+        ],
+        { cwd: tmpdir() },
+      )
+      return join(dest, packedFile(result.stdout, `${name}@${version}`))
+    },
     async publish(dir, { tag }) {
       // --ignore-scripts: a block's own lifecycle scripts never run here.
       await run(
@@ -92,6 +112,17 @@ export function npmRegistry(url: string, scope: string, exec: Exec): Registry {
       )
     },
   }
+}
+
+// The file `npm pack --json` says it wrote.
+export function packedFile(stdout: string, what: string): string {
+  try {
+    const [packed] = JSON.parse(stdout) as [{ filename?: unknown }]
+    if (typeof packed.filename === 'string') return packed.filename
+  } catch {
+    // Reported below.
+  }
+  throw new AshError(`npm pack ${what} did not say which file it wrote`)
 }
 
 export function universeRegistry(universe: Universe, exec: Exec): Registry {
