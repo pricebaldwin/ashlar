@@ -722,6 +722,46 @@ export async function runShip(
   return { commit }
 }
 
+export type VerifyShipEvent =
+  { readonly type: 'planned'; readonly plan: ShipPlan } | VerifyEvent
+
+export interface VerifyShipOptions {
+  readonly workspace: Workspace
+  readonly universe: Universe
+  readonly envs: readonly Env[]
+  readonly exec: Exec
+  readonly registry: Registry
+  readonly select?: readonly BlockRef[]
+  readonly steps: 'build' | 'test'
+  readonly onEvent: (event: VerifyShipEvent) => void
+}
+
+// Spec B1, B3. What `ash test --isolated` and `ash build --isolated` run:
+// ship's plan, merges and the cascade included, at the default patch bump,
+// verified the way ship verifies it. It reads the local universe without
+// pulling, and writes nothing: no commit, no publish, no workspace change. A
+// merge that conflicts fails, leaving the markers to `ash update`.
+export async function verifyShip(opts: VerifyShipOptions): Promise<ShipPlan> {
+  selectBlocks(
+    await listWorkspaceBlocks(opts.workspace),
+    opts.select,
+    `${opts.steps} checks the versions ship would make`,
+  )
+  const plan = await planShip({ ...opts, bump: 'patch' })
+  if (plan.conflicts.length > 0) {
+    const list = plan.conflicts
+      .map((m) => `${m.key} onto ${m.onto} (${m.result.conflicts.join(', ')})`)
+      .join('; ')
+    const keys = plan.conflicts.map((m) => m.key).join(' ')
+    throw new AshError(
+      `Not verified: merging your changes onto the newest versions conflicts, for ${list}. Run \`ash update ${keys}\` to bring the merges into your workspace and resolve them.`,
+    )
+  }
+  opts.onEvent({ type: 'planned', plan })
+  if (plan.items.length > 0) await verifyPlan(plan, opts, async () => {})
+  return plan
+}
+
 // Spec S6, W6. Once the ship's commit is in the universe's upstream, each
 // shipped block's workspace copy gets the files its version has (a merged
 // block gets the merge) and its package.json, so it matches its base exactly,

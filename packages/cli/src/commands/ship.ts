@@ -14,6 +14,7 @@ import { expected, write } from '../expected.ts'
 import { notImplemented } from '../not-implemented.ts'
 import { countVersions, writeTaskEvent } from '../publish-output.ts'
 import { describeSync } from '../sync-output.ts'
+import { describePlanned, describeVerifyStart } from '../verify-output.ts'
 
 interface ShipFlags {
   readonly major?: boolean
@@ -103,52 +104,12 @@ function report(ctx: AshContext, event: ShipEvent, verified: string[]): void {
       write(ctx, describeSync(event))
       return
     case 'planned':
-      for (const m of event.plan.caughtUp) {
-        write(
-          ctx,
-          `${m.key}: your change is already in ${m.onto}, so the workspace takes ${m.onto} as its base`,
-        )
-      }
-      const cascaded = new Set(
-        event.plan.items.filter((i) => i.cascade).map((i) => i.key),
-      )
-      for (const b of event.plan.behind) {
-        // A cascaded block gets a more precise note below.
-        if (cascaded.has(b.key)) continue
-        write(
-          ctx,
-          `${b.key}: unchanged since ${b.base}, and the universe has ${b.newest}; ash update brings it there`,
-        )
-      }
-      for (const s of event.plan.stayPut) {
-        write(ctx, `${s.label} stays pinned to ${s.pins.join(', ')}`)
-      }
-      for (const item of event.plan.items) {
-        if (item.cascade?.behind === undefined) continue
-        write(
-          ctx,
-          `${item.key} in this workspace stays on ${item.cascade.behind} while this ship makes ${item.version}; ash update brings it there`,
-        )
-      }
+      for (const line of describePlanned(event.plan, 'ship')) write(ctx, line)
       return
-    case 'verify-start': {
-      const { item } = event
-      verified.push(item.label)
-      const from = item.cascade
-        ? `, a dependent, from ${item.base}`
-        : item.base === undefined
-          ? ''
-          : item.merged
-            ? `, your change from ${item.base} merged onto ${item.merged.onto}`
-            : `, changed from ${item.base}`
-      const pins = item.moved ? `, now pinning ${item.moved.join(', ')}` : ''
-      const env = item.envFrom ? `, moving from ${item.envFrom}` : ''
-      write(
-        ctx,
-        `Verifying ${item.label} (${item.kind}, ${item.envId})${from}${pins}${env}`,
-      )
+    case 'verify-start':
+      verified.push(event.item.label)
+      write(ctx, describeVerifyStart(event.item))
       return
-    }
     case 'committed':
       write(
         ctx,

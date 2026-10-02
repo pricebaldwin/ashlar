@@ -1,0 +1,129 @@
+// What ship and the isolated test and build say about a plan and each block
+// they verify, and the isolated test and build themselves, which differ only
+// in whether they run the kind's tests. Not a command module itself.
+
+import {
+  type PlannedBlock,
+  parseBlockRef,
+  resolveUniverse,
+  resolveWorkspace,
+  type ShipPlan,
+  universeRegistry,
+  verifyShip,
+} from '@ashlar/core'
+import type { AshContext } from './context.ts'
+import { expected, write } from './expected.ts'
+import { writeTaskEvent } from './publish-output.ts'
+
+// Notes on a plan before anything is verified. `mode` is 'ship' when ship
+// will act on them, 'check' when the isolated test or build only reports.
+export function describePlanned(
+  plan: ShipPlan,
+  mode: 'ship' | 'check',
+): string[] {
+  const lines: string[] = []
+  for (const m of plan.caughtUp) {
+    lines.push(
+      mode === 'ship'
+        ? `${m.key}: your change is already in ${m.onto}, so the workspace takes ${m.onto} as its base`
+        : `${m.key}: your change is already in ${m.onto}, so ship would make no new version of it`,
+    )
+  }
+  const cascaded = new Set(
+    plan.items.filter((i) => i.cascade).map((i) => i.key),
+  )
+  for (const b of plan.behind) {
+    // A cascaded block gets a more precise note below.
+    if (cascaded.has(b.key)) continue
+    lines.push(
+      `${b.key}: unchanged since ${b.base}, and the universe has ${b.newest}; ash update brings it there`,
+    )
+  }
+  for (const s of plan.stayPut) {
+    lines.push(`${s.label} stays pinned to ${s.pins.join(', ')}`)
+  }
+  for (const item of plan.items) {
+    if (item.cascade?.behind === undefined) continue
+    lines.push(
+      mode === 'ship'
+        ? `${item.key} in this workspace stays on ${item.cascade.behind} while this ship makes ${item.version}; ash update brings it there`
+        : `${item.key} in this workspace would stay on ${item.cascade.behind} while ship makes ${item.version}; ash update brings it there`,
+    )
+  }
+  return lines
+}
+
+export function describeVerifyStart(item: PlannedBlock): string {
+  const from = item.cascade
+    ? `, a dependent, from ${item.base}`
+    : item.base === undefined
+      ? ''
+      : item.merged
+        ? `, your change from ${item.base} merged onto ${item.merged.onto}`
+        : `, changed from ${item.base}`
+  const pins = item.moved ? `, now pinning ${item.moved.join(', ')}` : ''
+  const env = item.envFrom ? `, moving from ${item.envFrom}` : ''
+  return `Verifying ${item.label} (${item.kind}, ${item.envId})${from}${pins}${env}`
+}
+
+// Spec B1, B3: `ash test` and `ash build`. With --isolated they verify what
+// ship would make, in isolation, and write nothing. Without it they are the
+// fast run in the workspace harness (W3), which does not exist yet.
+export function runVerify(
+  ctx: AshContext,
+  steps: 'build' | 'test',
+  isolated: boolean,
+  blocks: readonly string[],
+): Promise<void | Error> | Error {
+  if (!isolated) {
+    return new Error(
+      `ash ${steps}: the fast ${steps} needs the workspace harness, not built yet. ash ${steps} --isolated ${steps === 'test' ? 'tests' : 'builds'} what ship would.`,
+    )
+  }
+  return expected(async () => {
+    const universe = await resolveUniverse({
+      cwd: ctx.cwd,
+      configDir: ctx.configDir,
+    })
+    const workspace = await resolveWorkspace({ cwd: ctx.cwd, universe })
+    const select = blocks.map((b) => parseBlockRef(b, universe.config.scope))
+    const plan = await verifyShip({
+      workspace,
+      universe,
+      envs: ctx.envs,
+      exec: ctx.exec,
+      registry: universeRegistry(universe, ctx.exec),
+      select,
+      steps,
+      onEvent: (event) => {
+        if (event.type === 'planned') {
+          for (const line of describePlanned(event.plan, 'check')) {
+            write(ctx, line)
+          }
+        } else if (event.type === 'verify-start') {
+          write(ctx, describeVerifyStart(event.item))
+        } else {
+          writeTaskEvent(ctx, event)
+        }
+      },
+    })
+    if (plan.items.length === 0) {
+      write(
+        ctx,
+        plan.unchanged.length + plan.caughtUp.length > 0
+          ? `Nothing to ${steps}: every block matches its base.`
+          : `Nothing to ${steps}: this workspace has no blocks yet. Start one with \`ash create\`.`,
+      )
+      return
+    }
+    const done = steps === 'test' ? 'Built and tested' : 'Built'
+    write(
+      ctx,
+      `${done} ${plan.items.map((i) => i.label).join(', ')} in isolation, as they would ship. Nothing was committed or published.`,
+    )
+    write(
+      ctx,
+      'That is against your local universe: ash ship pulls first, so it may merge further.',
+    )
+  })
+}

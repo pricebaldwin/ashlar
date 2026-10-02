@@ -17,7 +17,7 @@ ARGUMENTS
 
 exports[`app > keeps the documented surface stable > ash build 1`] = `
 "USAGE
-  ash build [--isolated]
+  ash build [--isolated] <block>...
   ash build --help
 
 Build blocks in the workspace
@@ -25,6 +25,9 @@ Build blocks in the workspace
 FLAGS
      [--isolated]  Install only declared dependencies and build in isolation
   -h  --help       Print help information and exit
+
+ARGUMENTS
+  block...  Blocks (library.block) or libraries to build, every changed block by default
 "
 `;
 
@@ -204,13 +207,17 @@ ARGUMENTS
 
 exports[`app > keeps the documented surface stable > ash test 1`] = `
 "USAGE
-  ash test
+  ash test [--isolated] <block>...
   ash test --help
 
 Test blocks in the workspace
 
 FLAGS
-  -h --help  Print help information and exit
+     [--isolated]  Build and test in isolation exactly what ship would, committing nothing
+  -h  --help       Print help information and exit
+
+ARGUMENTS
+  block...  Blocks (library.block) or libraries to test, every changed block by default
 "
 `;
 

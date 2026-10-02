@@ -1,15 +1,17 @@
 import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
-import { notImplemented } from '../not-implemented.ts'
+import { runVerify } from '../verify-output.ts'
 
 interface BuildFlags {
   readonly isolated?: boolean
 }
 
-// Spec B1, B2.
+// Spec B1, B2. With --isolated, builds what ship would make, installing only
+// declared dependencies, and writes nothing. The fast build in the workspace
+// harness waits for W3.
 export const buildBlocksCommand = buildCommand({
-  func(this: AshContext, _flags: BuildFlags) {
-    return notImplemented('build')
+  func(this: AshContext, flags: BuildFlags, ...blocks: string[]) {
+    return runVerify(this, 'build', flags.isolated ?? false, blocks)
   },
   parameters: {
     flags: {
@@ -18,6 +20,15 @@ export const buildBlocksCommand = buildCommand({
         brief: 'Install only declared dependencies and build in isolation',
         optional: true,
         withNegated: false,
+      },
+    },
+    positional: {
+      kind: 'array',
+      parameter: {
+        placeholder: 'block',
+        brief:
+          'Blocks (library.block) or libraries to build, every changed block by default',
+        parse: String,
       },
     },
   },

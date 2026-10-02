@@ -63,7 +63,7 @@ export function packTask(stage: Stage): Task {
         { cwd: ctx.workDir },
       )
       stage.builds.set(label, join(dest, packedFile(result.stdout, label)))
-      ctx.log('packed for blocks that pin it in this ship')
+      ctx.log('packed for the blocks that pin it')
     },
   }
 }
