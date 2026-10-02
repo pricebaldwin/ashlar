@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { Exec } from '@ashlar/core'
 import { describe, expect, it } from 'vitest'
 import { ENV_DEFAULT_ID, envDefault, TOOLCHAIN } from '../index.ts'
-import { buildAndTest, buildOnce } from '../test-build.ts'
+import { buildAndTest, buildOnce, recordWrites } from '../test-build.ts'
 
 const reactClient = envDefault.kinds['react-client']!
 
@@ -187,5 +187,181 @@ it('greets', () => {
     await expect(run).rejects.toThrow(
       'a react-client block needs at least one test, named src/**/*.test.ts or src/**/*.test.tsx',
     )
+  })
+})
+
+// Versions recorded against env-default 0.1.0 must rebuild the same, so every
+// file react-client's tasks write stays byte for byte as it is (spec E3, E8).
+describe('what the react-client kind writes', () => {
+  it('writes the same files at every step', async () => {
+    const result = await recordWrites(
+      'react-client',
+      {
+        'src/index.ts': 'export {}\n',
+        'src/__tests__/index.test.tsx': '// a test\n',
+      },
+      {
+        dependencies: { 'left-pad': '1.3.0' },
+        peerDependencies: { zod: '^4.0.0' },
+      },
+    )
+    expect(result).toMatchInlineSnapshot(`
+      {
+        "calls": [
+          "pnpm install --ignore-scripts --ignore-workspace --prefer-offline --no-frozen-lockfile",
+          "node_modules/.bin/tsc -p tsconfig.json",
+          "node_modules/.bin/vitest run --config vitest.config.mjs",
+        ],
+        "files": {
+          "compile .npmrc": "@test:registry=http://registry.invalid/
+      ",
+          "compile tsconfig.json": "{
+        "compilerOptions": {
+          "target": "ES2022",
+          "module": "NodeNext",
+          "moduleResolution": "NodeNext",
+          "rootDir": "src",
+          "outDir": "dist",
+          "declaration": true,
+          "strict": true,
+          "skipLibCheck": true,
+          "verbatimModuleSyntax": true,
+          "rewriteRelativeImportExtensions": true,
+          "lib": [
+            "ES2022",
+            "DOM"
+          ],
+          "types": [],
+          "jsx": "react-jsx",
+          "noUncheckedSideEffectImports": true
+        },
+        "include": [
+          "src"
+        ],
+        "exclude": [
+          "src/**/__tests__",
+          "src/**/*.test.ts",
+          "src/**/*.test.tsx"
+        ]
+      }
+      ",
+          "install .npmrc": "@test:registry=http://registry.invalid/
+      ",
+          "install package.json": "{
+        "name": "@test/smoke.hello",
+        "version": "0.0.1",
+        "dependencies": {
+          "left-pad": "1.3.0"
+        },
+        "peerDependencies": {
+          "zod": "^4.0.0"
+        },
+        "ashlar": {
+          "kind": "react-client"
+        },
+        "type": "module",
+        "devDependencies": {
+          "typescript": "7.0.2",
+          "vitest": "5.0.3",
+          "vite": "8.3.1",
+          "react": "19.3.0",
+          "react-dom": "19.3.0",
+          "@types/react": "19.3.0",
+          "@types/react-dom": "19.3.0",
+          "jsdom": "30.1.1",
+          "@testing-library/react": "16.3.3",
+          "@testing-library/dom": "10.4.2"
+        }
+      }
+      ",
+          "published package.json": "{
+        "name": "@test/smoke.hello",
+        "version": "0.0.1",
+        "dependencies": {
+          "left-pad": "1.3.0"
+        },
+        "peerDependencies": {
+          "zod": "^4.0.0",
+          "react": "^19.3.0",
+          "react-dom": "^19.3.0"
+        },
+        "ashlar": {
+          "kind": "react-client",
+          "builtWith": "@ashlar/env-default@0.1.0"
+        },
+        "type": "module",
+        "main": "./dist/index.js",
+        "types": "./dist/index.d.ts",
+        "exports": {
+          ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+          }
+        },
+        "files": [
+          "dist"
+        ]
+      }
+      ",
+          "test .npmrc": "@test:registry=http://registry.invalid/
+      ",
+          "test tsconfig.json": "{
+        "compilerOptions": {
+          "target": "ES2022",
+          "module": "NodeNext",
+          "moduleResolution": "NodeNext",
+          "rootDir": "src",
+          "outDir": "dist",
+          "declaration": true,
+          "strict": true,
+          "skipLibCheck": true,
+          "verbatimModuleSyntax": true,
+          "rewriteRelativeImportExtensions": true,
+          "lib": [
+            "ES2022",
+            "DOM"
+          ],
+          "types": [],
+          "jsx": "react-jsx",
+          "noUncheckedSideEffectImports": true
+        },
+        "include": [
+          "src"
+        ],
+        "exclude": [
+          "src/**/__tests__",
+          "src/**/*.test.ts",
+          "src/**/*.test.tsx"
+        ]
+      }
+      ",
+          "test vitest.config.mjs": "export default {
+        oxc: { jsx: { runtime: 'automatic', importSource: 'react' } },
+        test: {
+          include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+          environment: 'jsdom',
+          setupFiles: ['./vitest.setup.mjs'],
+        },
+      }
+      ",
+          "test vitest.setup.mjs": "import { cleanup } from '@testing-library/react'
+      import { afterEach } from 'vitest'
+
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true
+      afterEach(() => {
+        cleanup()
+      })
+      ",
+        },
+        "listing": [
+          ".npmrc",
+          "package.json",
+          "src",
+          "tsconfig.json",
+          "vitest.config.mjs",
+          "vitest.setup.mjs",
+        ],
+      }
+    `)
   })
 })

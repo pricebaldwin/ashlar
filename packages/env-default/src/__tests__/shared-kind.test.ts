@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ENV_DEFAULT_ID, envDefault } from '../index.ts'
-import { buildAndTest, buildOnce } from '../test-build.ts'
+import { buildAndTest, buildOnce, recordWrites } from '../test-build.ts'
 
 const shared = envDefault.kinds.shared!
 
@@ -68,4 +68,147 @@ describe('shared kind', () => {
       "a shared block can't import ./data.txt: only TypeScript is built",
     )
   }, 120_000)
+})
+
+// Versions recorded against env-default 0.1.0 must rebuild the same, so every
+// file shared's tasks write stays byte for byte as it is (spec E3, E8).
+describe('what the shared kind writes', () => {
+  it('writes the same files at every step', async () => {
+    const result = await recordWrites(
+      'shared',
+      {
+        'src/index.ts': 'export {}\n',
+        'src/__tests__/index.test.ts': '// a test\n',
+      },
+      {
+        dependencies: { 'left-pad': '1.3.0' },
+        devDependencies: { 'fast-check': '4.0.0' },
+      },
+    )
+    expect(result).toMatchInlineSnapshot(`
+      {
+        "calls": [
+          "pnpm install --ignore-scripts --ignore-workspace --prefer-offline --no-frozen-lockfile",
+          "node_modules/.bin/tsc -p tsconfig.json",
+          "node_modules/.bin/vitest run --config vitest.config.mjs",
+        ],
+        "files": {
+          "compile .npmrc": "@test:registry=http://registry.invalid/
+      ",
+          "compile tsconfig.json": "{
+        "compilerOptions": {
+          "target": "ES2022",
+          "module": "NodeNext",
+          "moduleResolution": "NodeNext",
+          "rootDir": "src",
+          "outDir": "dist",
+          "declaration": true,
+          "strict": true,
+          "skipLibCheck": true,
+          "verbatimModuleSyntax": true,
+          "rewriteRelativeImportExtensions": true,
+          "lib": [
+            "ES2022"
+          ],
+          "types": []
+        },
+        "include": [
+          "src"
+        ],
+        "exclude": [
+          "src/**/__tests__",
+          "src/**/*.test.ts"
+        ]
+      }
+      ",
+          "install .npmrc": "@test:registry=http://registry.invalid/
+      ",
+          "install package.json": "{
+        "name": "@test/smoke.hello",
+        "version": "0.0.1",
+        "dependencies": {
+          "left-pad": "1.3.0"
+        },
+        "devDependencies": {
+          "fast-check": "4.0.0",
+          "typescript": "7.0.2",
+          "vitest": "5.0.3",
+          "vite": "8.3.1"
+        },
+        "ashlar": {
+          "kind": "shared"
+        },
+        "type": "module"
+      }
+      ",
+          "published package.json": "{
+        "name": "@test/smoke.hello",
+        "version": "0.0.1",
+        "dependencies": {
+          "left-pad": "1.3.0"
+        },
+        "devDependencies": {
+          "fast-check": "4.0.0"
+        },
+        "ashlar": {
+          "kind": "shared",
+          "builtWith": "@ashlar/env-default@0.1.0"
+        },
+        "type": "module",
+        "main": "./dist/index.js",
+        "types": "./dist/index.d.ts",
+        "exports": {
+          ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+          }
+        },
+        "files": [
+          "dist"
+        ]
+      }
+      ",
+          "test .npmrc": "@test:registry=http://registry.invalid/
+      ",
+          "test tsconfig.json": "{
+        "compilerOptions": {
+          "target": "ES2022",
+          "module": "NodeNext",
+          "moduleResolution": "NodeNext",
+          "rootDir": "src",
+          "outDir": "dist",
+          "declaration": true,
+          "strict": true,
+          "skipLibCheck": true,
+          "verbatimModuleSyntax": true,
+          "rewriteRelativeImportExtensions": true,
+          "lib": [
+            "ES2022"
+          ],
+          "types": []
+        },
+        "include": [
+          "src"
+        ],
+        "exclude": [
+          "src/**/__tests__",
+          "src/**/*.test.ts"
+        ]
+      }
+      ",
+          "test vitest.config.mjs": "export default {
+        test: { include: ['src/**/*.test.ts'], environment: 'node' },
+      }
+      ",
+        },
+        "listing": [
+          ".npmrc",
+          "package.json",
+          "src",
+          "tsconfig.json",
+          "vitest.config.mjs",
+        ],
+      }
+    `)
+  })
 })
