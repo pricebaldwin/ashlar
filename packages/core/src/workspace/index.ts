@@ -18,6 +18,7 @@ import {
   packageName,
 } from '../identity/index.ts'
 import { findLibrary } from '../library/index.ts'
+import { copyTemplate, findTemplate, type Template } from '../template/index.ts'
 import { findUniverseRoot, type Universe } from '../universe/index.ts'
 
 export const WORKSPACE_DIR = '.ashlar'
@@ -179,6 +180,22 @@ export async function listWorkspaceBlocks(
   return blocks
 }
 
+// A block in the workspace, by library and block.
+export async function findWorkspaceBlock(
+  workspace: Workspace,
+  library: string,
+  block: string,
+): Promise<WorkspaceBlock> {
+  const key = blockKey(library, block)
+  const dir = blockDir(workspace, library, block)
+  if (!(await exists(dir))) {
+    throw new AshError(
+      `${key} is not in this workspace. Start it with \`ash create\`.`,
+    )
+  }
+  return { library, block, key, dir }
+}
+
 export interface NewBlockOptions {
   readonly workspace: Workspace
   readonly universe: Universe
@@ -219,7 +236,9 @@ export async function checkNewBlock(opts: NewBlockOptions): Promise<NewBlock> {
 }
 
 export interface CreateBlockOptions extends NewBlockOptions {
-  readonly kind: string
+  // A kind of the block's env, for that kind's built-in template, or a
+  // template of the universe's own (spec K4-K7).
+  readonly template: string
 }
 
 export interface CreatedBlock {
@@ -227,22 +246,29 @@ export interface CreatedBlock {
   readonly name: string
   readonly kind: string
   readonly envId: string
+  readonly template: Template
 }
 
-// Spec section 6 (Create). Writes a new block from its kind's template, in
-// the env it will resolve to. It has no base, so ship treats it as new.
+// Spec section 6 (Create). Writes a new block from a template, in the env it
+// will resolve to. It has no base, so ship treats it as new.
 export async function createBlock(
   opts: CreateBlockOptions,
 ): Promise<CreatedBlock> {
   const { library, block } = opts
   const { dir, name, env } = await checkNewBlock(opts)
-  const kind = findKind(env, opts.kind)
+  const template = await findTemplate(opts.universe, env, opts.template)
+  const { kind } = template
   try {
-    for (const [path, text] of Object.entries(
-      kind.template({ library, block, name }),
-    )) {
-      await mkdir(dirname(join(dir, path)), { recursive: true })
-      await writeFile(join(dir, path), text)
+    let fields: Record<string, unknown> = {}
+    if (template.source === 'universe') {
+      fields = await copyTemplate(template, dir)
+    } else {
+      for (const [path, text] of Object.entries(
+        findKind(env, kind).template({ library, block, name }),
+      )) {
+        await mkdir(dirname(join(dir, path)), { recursive: true })
+        await writeFile(join(dir, path), text)
+      }
     }
     // Written last, so a template can't replace it. Ship assigns the
     // version; this one only stands in until then.
@@ -250,13 +276,14 @@ export async function createBlock(
     await writeJson(join(dir, 'package.json'), {
       name,
       version: FIRST_BASE,
-      ashlar: { kind: opts.kind },
+      ...fields,
+      ashlar: { kind },
     })
   } catch (error) {
     await rm(dir, { recursive: true, force: true })
     throw error
   }
-  return { dir, name, kind: opts.kind, envId: env.id }
+  return { dir, name, kind, envId: env.id, template }
 }
 
 // Records where blocks came from (spec W6), keeping every other base and

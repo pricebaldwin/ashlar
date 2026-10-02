@@ -6,18 +6,21 @@ import {
   parseBlockRef,
   resolveUniverse,
   resolveWorkspace,
+  templatesFor,
+  type Universe,
 } from '@ashlar/core'
 import { buildCommand } from '@stricli/core'
 import { relative } from 'node:path'
 import type { AshContext } from '../context.ts'
 import { check, expected, write } from '../expected.ts'
 
-// Spec E1, K2, U8, W8, section 6 (Create). Either argument can be left out
-// and is then asked for, so nobody has to remember an env's kinds. The block
-// is asked first: its library decides the env, and so the kinds on offer. A
-// lone argument with a dot is the block, since a block always has one (U8).
-// Not interactive, a missing argument is an error naming it, as a missing
-// flag is for flagOrAsk.
+// Spec E1, K2, K4-K7, U8, W8, section 6 (Create). The template is a kind of
+// the block's env or one of the universe's own. Either argument can be left
+// out and is then asked for, so nobody has to remember the templates. The
+// block is asked first: its library decides the env, and so the templates on
+// offer. A lone argument with a dot is the block, since a block always has
+// one (U8). Not interactive, a missing argument is an error naming it, as a
+// missing flag is for flagOrAsk.
 export const createCommand = buildCommand({
   func(this: AshContext, _flags: {}, first?: string, second?: string) {
     return expected(async () => {
@@ -26,7 +29,7 @@ export const createCommand = buildCommand({
         configDir: this.configDir,
       })
       const workspace = await resolveWorkspace({ cwd: this.cwd, universe })
-      const [kindArg, blockArg] =
+      const [templateArg, blockArg] =
         second === undefined && first?.includes('.')
           ? [undefined, first]
           : [first, second]
@@ -51,18 +54,22 @@ export const createCommand = buildCommand({
         })
       }
       const block = await target(blockArg ?? (await askBlock(this, target)))
-      const kind = kindArg ?? (await askKind(this, block))
+      const template = templateArg ?? (await askTemplate(this, universe, block))
       const created = await createBlock({
         workspace,
         universe,
         envs: this.envs,
-        kind,
+        template,
         library: block.library,
         block: block.block,
       })
+      const from =
+        created.template.source === 'universe'
+          ? `${created.template.name} template, `
+          : ''
       write(
         this,
-        `Created ${created.name} at ${relative(this.cwd, created.dir)} (${created.kind}, ${created.envId})`,
+        `Created ${created.name} at ${relative(this.cwd, created.dir)} (${from}${created.kind}, ${created.envId})`,
       )
       write(this, 'Next: write it and its tests, then ash ship')
     })
@@ -72,8 +79,9 @@ export const createCommand = buildCommand({
       kind: 'tuple',
       parameters: [
         {
-          placeholder: 'kind',
-          brief: 'Kind of block, from its env (like node); asked when left out',
+          placeholder: 'template',
+          brief:
+            "Template to start from: a kind of its env (like node) or one of the universe's; asked when left out",
           parse: String,
           optional: true,
         },
@@ -87,21 +95,21 @@ export const createCommand = buildCommand({
     },
   },
   docs: {
-    brief: "Create a new block in the workspace from its env's template",
+    brief: 'Create a new block in the workspace from a template',
     fullDescription:
-      "Create a new block in the workspace from its env's template, at blocks/<library>/<block>/. Give only the block (ash create smoke.hello) to pick its kind from a list, or nothing to be asked for both; ash template list shows the kinds. Not interactive, both are required.",
+      "Create a new block in the workspace from a template, at blocks/<library>/<block>/. A template is a kind of the block's env, or one of the universe's own. Give only the block (ash create smoke.hello) to pick its template from a list, or nothing to be asked for both; ash template list shows the templates. Not interactive, both are required.",
   },
 })
 
 // Checked as it is typed, so a missing library or a block that already
-// exists is asked again rather than found after the kind is picked.
+// exists is asked again rather than found after the template is picked.
 async function askBlock(
   ctx: AshContext,
   target: (text: string) => Promise<NewBlock>,
 ): Promise<string> {
   if (!ctx.interactive) {
     throw new AshError(
-      'the block is required when not running interactively: ash create <kind> <library>.<block>',
+      'the block is required when not running interactively: ash create <template> <library>.<block>',
     )
   }
   const valid = check(target)
@@ -111,16 +119,23 @@ async function askBlock(
   })
 }
 
-async function askKind(ctx: AshContext, block: NewBlock): Promise<string> {
-  const { env } = block
-  const kinds = Object.keys(env.kinds)
+async function askTemplate(
+  ctx: AshContext,
+  universe: Universe,
+  block: NewBlock,
+): Promise<string> {
+  const { offered } = await templatesFor(universe, block.env)
+  const names = offered.map((t) => t.name)
   if (!ctx.interactive) {
     throw new AshError(
-      `the kind is required when not running interactively: ash create <kind> ${block.key}. ${env.id} has: ${kinds.join(', ')}.`,
+      `the template is required when not running interactively: ash create <template> ${block.key}. For ${block.env.id} there are: ${names.join(', ')}.`,
     )
   }
   const hints = Object.fromEntries(
-    Object.entries(env.kinds).map(([name, kind]) => [name, kind.description]),
+    offered.map((t) => [
+      t.name,
+      t.source === 'universe' ? `${t.description} (${t.kind})` : t.description,
+    ]),
   )
-  return ctx.prompt.select(`What kind of block is ${block.key}?`, kinds, hints)
+  return ctx.prompt.select(`What should ${block.key} start from?`, names, hints)
 }

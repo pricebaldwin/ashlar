@@ -30,7 +30,7 @@ async function setUp(
       workspace,
       universe,
       envs,
-      kind: 'node',
+      template: 'node',
       library: 'smoke',
       block,
     })

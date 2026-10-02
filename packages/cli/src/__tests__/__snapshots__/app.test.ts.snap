@@ -43,17 +43,17 @@ FLAGS
 
 exports[`app > keeps the documented surface stable > ash create 1`] = `
 "USAGE
-  ash create [<kind>] [<block>]
+  ash create [<template>] [<block>]
   ash create --help
 
-Create a new block in the workspace from its env's template, at blocks/<library>/<block>/. Give only the block (ash create smoke.hello) to pick its kind from a list, or nothing to be asked for both; ash template list shows the kinds. Not interactive, both are required.
+Create a new block in the workspace from a template, at blocks/<library>/<block>/. A template is a kind of the block's env, or one of the universe's own. Give only the block (ash create smoke.hello) to pick its template from a list, or nothing to be asked for both; ash template list shows the templates. Not interactive, both are required.
 
 FLAGS
   -h --help  Print help information and exit
 
 ARGUMENTS
-  [kind]   Kind of block, from its env (like node); asked when left out
-  [block]  New block, as library.block; asked when left out
+  [template]  Template to start from: a kind of its env (like node) or one of the universe's; asked when left out
+  [block]     New block, as library.block; asked when left out
 "
 `;
 
@@ -166,6 +166,24 @@ FLAGS
 
 ARGUMENTS
   block...  Blocks (library.block) or libraries to ship, every changed block by default
+"
+`;
+
+exports[`app > keeps the documented surface stable > ash template create 1`] = `
+"USAGE
+  ash template create [--from block] [--description text] [--replace] <name>
+  ash template create --help
+
+Make a template of the universe's own from a block in this workspace, at _templates/<name>/ in the universe, and commit it. It keeps the block's files, dependencies, and kind; ash create <name> <library>.<block> then starts new blocks from it. Templates only seed new blocks, so replacing one (--replace) changes nothing that has shipped. Not interactive, --from and --description are required.
+
+FLAGS
+     [--from]         Workspace block to make it from, as library.block
+     [--description]  One line on what it is for, shown where ash create offers it
+     [--replace]      Overwrite the template of the same name
+  -h  --help          Print help information and exit
+
+ARGUMENTS
+  name  Template name: lowercase letters, digits, and dashes, and not a kind's
 "
 `;
 

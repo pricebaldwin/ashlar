@@ -24,7 +24,7 @@ export const initCommand = buildCommand({
       write(this, `Created a workspace for ${scope} at ${workspace.root}`)
       write(
         this,
-        'Next: ash create <kind> <library>.<block> (ash template list shows the kinds)',
+        'Next: ash create <template> <library>.<block> (ash template list shows the templates)',
       )
     })
   },

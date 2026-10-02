@@ -25,7 +25,7 @@ async function setUp(libraries = ['smoke']) {
   const { workspace } = await initWorkspace({ dir: await tempDir(), universe })
   const envs: Env[] = [testEnv()]
   const create = (library: string, block: string) =>
-    createBlock({ workspace, universe, envs, kind: 'node', library, block })
+    createBlock({ workspace, universe, envs, template: 'node', library, block })
   return { universe, workspace, envs, create }
 }
 

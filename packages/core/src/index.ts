@@ -1,7 +1,8 @@
 // @ashlar/core: the block domain. The universe and its libraries, versions,
 // envs and their task pipelines, the user config and setup checks, the
-// workspace, and the ship and publish routines (later the graph). No
-// terminal I/O here; the CLI owns that.
+// workspace and the templates new blocks start from, and the ship and
+// publish routines (later the graph). No terminal I/O here; the CLI owns
+// that.
 
 export * from './build/index.ts'
 export * from './env/index.ts'
@@ -14,6 +15,7 @@ export * from './pipeline/index.ts'
 export * from './publish/index.ts'
 export * from './setup/index.ts'
 export * from './ship/index.ts'
+export * from './template/index.ts'
 export * from './universe/index.ts'
 export * from './user/index.ts'
 export * from './workspace/index.ts'

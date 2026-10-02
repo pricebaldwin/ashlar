@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { updateUserConfig } from '@ashlar/core'
 import {
@@ -61,7 +61,33 @@ describe('ash create', () => {
     expect(result.stderr).toContain(why)
   })
 
-  it('asks the kind when only the block is given', async () => {
+  it("creates a block from one of the universe's templates", async () => {
+    const { universe, opts } = await setUp()
+    const template = join(universe.root, '_templates', 'greeter')
+    await mkdir(join(template, 'src'), { recursive: true })
+    await writeFile(
+      join(template, 'ashlar.template.json'),
+      JSON.stringify({ kind: 'node', description: 'Greets people' }),
+    )
+    await writeFile(join(template, 'src', 'index.ts'), '// greets\n')
+    const result = await runAsh(['create', 'greeter', 'smoke.hello'], opts)
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain(
+      `Created @acme/smoke.hello at blocks/smoke/hello (greeter template, node, ${TEST_ENV_ID})`,
+    )
+    expect(
+      await readFile(
+        join(opts.cwd, 'blocks', 'smoke', 'hello', 'src', 'index.ts'),
+        'utf8',
+      ),
+    ).toBe('// greets\n')
+    const templateless = await runAsh(['create', 'smoke.other'], opts)
+    expect(templateless.stderr).toContain(
+      `For ${TEST_ENV_ID} there are: node, greeter.`,
+    )
+  })
+
+  it('asks the template when only the block is given', async () => {
     const { opts } = await setUp()
     const result = await runAsh(['create', 'smoke.hello'], {
       ...opts,
@@ -72,7 +98,7 @@ describe('ash create', () => {
     expect(result.stdout).toContain('Created @acme/smoke.hello')
   })
 
-  it('asks for the block, then the kind, when given neither', async () => {
+  it('asks for the block, then the template, when given neither', async () => {
     const { opts } = await setUp()
     const result = await runAsh(['create'], {
       ...opts,
@@ -102,10 +128,10 @@ describe('ash create', () => {
 
   it('names what is missing when not interactive', async () => {
     const { opts } = await setUp()
-    const kindless = await runAsh(['create', 'smoke.hello'], opts)
-    expect(kindless.exitCode).toBe(1)
-    expect(kindless.stderr).toContain(
-      `the kind is required when not running interactively: ash create <kind> smoke.hello. ${TEST_ENV_ID} has: node.`,
+    const templateless = await runAsh(['create', 'smoke.hello'], opts)
+    expect(templateless.exitCode).toBe(1)
+    expect(templateless.stderr).toContain(
+      `the template is required when not running interactively: ash create <template> smoke.hello. For ${TEST_ENV_ID} there are: node.`,
     )
     for (const argv of [['create'], ['create', 'node']]) {
       const blockless = await runAsh(argv, opts)

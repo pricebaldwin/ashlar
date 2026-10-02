@@ -18,7 +18,7 @@ describe('ash init', () => {
     const result = await runAsh(['init'], { cwd, configDir })
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toBe(
-      `Created a workspace for @acme at ${cwd}\nNext: ash create <kind> <library>.<block> (ash template list shows the kinds)\n`,
+      `Created a workspace for @acme at ${cwd}\nNext: ash create <template> <library>.<block> (ash template list shows the templates)\n`,
     )
     expect(
       JSON.parse(

@@ -179,7 +179,7 @@ describe('createBlock', () => {
       workspace,
       universe,
       envs: [testEnv()],
-      kind: 'node',
+      template: 'node',
       library: 'smoke',
       block: 'hello',
     })
@@ -188,6 +188,12 @@ describe('createBlock', () => {
       name: '@acme/smoke.hello',
       kind: 'node',
       envId: TEST_ENV_ID,
+      template: {
+        source: 'env',
+        name: 'node',
+        kind: 'node',
+        description: 'Runs no tools',
+      },
     })
     expect(await listBlockFiles(created.dir)).toEqual([
       'package.json',
@@ -232,25 +238,75 @@ describe('createBlock', () => {
       workspace,
       universe,
       envs,
-      kind: 'node',
+      template: 'node',
       library: 'legacy',
       block: 'hello',
     })
     expect(created.envId).toBe('other@1.0.0')
   })
 
-  it('lists the kinds when the kind is unknown', async () => {
+  it('lists the templates when the template is unknown', async () => {
     const { universe, workspace } = await setUp()
     await expect(
       createBlock({
         workspace,
         universe,
         envs: [testEnv()],
-        kind: 'rust',
+        template: 'rust',
         library: 'smoke',
         block: 'hello',
       }),
-    ).rejects.toThrow('has no kind "rust". It has: node.')
+    ).rejects.toThrow(`no template "rust" for ${TEST_ENV_ID}. There are: node.`)
+  })
+
+  it("copies a universe template's files and package.json fields as they are", async () => {
+    const { universe, workspace } = await setUp()
+    const template = join(universe.root, '_templates', 'greeter')
+    await mkdir(join(template, 'src'), { recursive: true })
+    await writeFile(
+      join(template, 'ashlar.template.json'),
+      JSON.stringify({ kind: 'node', description: 'Greets' }),
+    )
+    await writeFile(
+      join(template, 'package.json'),
+      JSON.stringify({
+        name: '@acme/smoke.old',
+        version: '1.0.0',
+        description: 'greets people',
+        dependencies: { 'left-pad': '1.3.0' },
+        ashlar: { kind: 'shared', builtWith: 'old@1.0.0' },
+      }),
+    )
+    await writeFile(join(template, 'src', 'index.ts'), '// @acme/smoke.old\n')
+    const created = await createBlock({
+      workspace,
+      universe,
+      envs: [testEnv()],
+      template: 'greeter',
+      library: 'smoke',
+      block: 'hello',
+    })
+    expect(created.kind).toBe('node')
+    expect(created.template).toMatchObject({
+      source: 'universe',
+      dir: template,
+    })
+    expect(await listBlockFiles(created.dir)).toEqual([
+      'package.json',
+      'src/index.ts',
+    ])
+    expect(await readFile(join(created.dir, 'src', 'index.ts'), 'utf8')).toBe(
+      '// @acme/smoke.old\n',
+    )
+    expect(
+      JSON.parse(await readFile(join(created.dir, 'package.json'), 'utf8')),
+    ).toEqual({
+      name: '@acme/smoke.hello',
+      version: '0.0.0',
+      description: 'greets people',
+      dependencies: { 'left-pad': '1.3.0' },
+      ashlar: { kind: 'node' },
+    })
   })
 
   it('needs the library to exist', async () => {
@@ -260,7 +316,7 @@ describe('createBlock', () => {
         workspace,
         universe,
         envs: [testEnv()],
-        kind: 'node',
+        template: 'node',
         library: 'ui',
         block: 'button',
       }),
@@ -273,7 +329,7 @@ describe('createBlock', () => {
       workspace,
       universe,
       envs: [testEnv()],
-      kind: 'node',
+      template: 'node',
       library: 'smoke',
     }
     await writeVersion(universe, 'smoke', 'shipped', '1.0.0')

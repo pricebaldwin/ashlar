@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash create`, `ash ship`, and `ash publish` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash ship`, and `ash publish` work, but ship handles new blocks only: changing a block that has already shipped is not supported yet. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -57,7 +57,7 @@ Blocks are changed in a workspace, any directory outside the universe, and shipp
 ```
 mkdir ~/work && cd ~/work
 ash init                       # writes .ashlar/workspace.json
-ash template list              # the kinds you can create, and what each is for
+ash template list              # the templates you can create from, and what each is for
 ash create node smoke.hello    # writes blocks/smoke/hello/ from the node template
 # edit blocks/smoke/hello/src/, keeping at least one src/**/*.test.ts
 ash ship                       # builds and tests in isolation, commits, publishes
@@ -73,7 +73,7 @@ The kind decides how a block is built and tested, and what it may use. The defau
 
 Every kind starts at `src/index.ts`, compiles with tsc to ESM and `.d.ts`, and needs at least one test.
 
-You don't need to remember the kinds. `ash create smoke.hello` asks which kind it is, from a list with what each is for, and plain `ash create` asks for the block too. In a script or CI nothing is asked: a missing kind or block is an error, and the error lists the kinds. A library can set its own env; `ash template list <library>` shows that env's kinds.
+You don't need to remember the kinds. `ash create smoke.hello` asks which template to start from, from a list with what each is for, and plain `ash create` asks for the block too. In a script or CI nothing is asked: a missing template or block is an error, and the error lists the templates. A library can set its own env; `ash template list <library>` shows that env's kinds.
 
 A react-client block (`ash create react-client ui.greeting`) is published with `react` and `react-dom` as peer dependencies, at the range the env sets (`^19.3.0`), so an app that uses several gets one React. The env installs React for the build and tests, so a block that declares `react` or `react-dom` itself fails before anything is installed; remove it from the block's `package.json`. tsc builds the components and copies nothing else, so style them with classes (Tailwind, say), inline styles, or CSS-in-JS: a CSS import fails the build with TS2882, or, if a `declare module '*.css'` quiets tsc, with `can't import ./x.css`. A leading `"use client"` is kept as written.
 
@@ -88,6 +88,17 @@ Not supported yet:
 - Shipping a change to a block that has already shipped. Ship stops with `not implemented yet` rather than leave the change out.
 - A new block that pins another block new in the same ship. Ship the first, then pin the version it got.
 - A pin on a universe block that is not published yet. Ship refuses it before building and says to run `ash publish`.
+
+### Templates of your own
+
+Every kind is also a template of its name. To start new blocks from something of your own, such as a component with the dependencies and test setup you always use, build it as a block in a workspace and turn it into a template:
+
+```
+ash template create card --from ui.card --description "A card with a header"
+ash create card ui.panel       # starts from ui.card's files and dependencies
+```
+
+The template lands in the universe at `_templates/card/` in one commit, and teammates get it through git. It keeps the block's files, its `package.json` dependencies, and its kind; `ash create` gives the new block its own name. A template only seeds new blocks, so it never changes a block that has shipped. To change one, edit the block and rerun with `--replace`. A template can't take a kind's name (`node`), and `ash template list` leaves out any whose kind the library's env lacks, saying so. `ash create` reads templates from your local copy of the universe, so one a teammate just pushed appears after your next `ash ship`, `ash library create`, or `ash template create` pulls.
 
 ### Publish
 

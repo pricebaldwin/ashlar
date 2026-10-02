@@ -390,7 +390,7 @@ function readme(config: UniverseConfig): string {
 
 An Ashlar universe. Every block lives here, in libraries (one directory each). Each shipped version is its own immutable directory, \`<library>/<block>/<version>/\`, published as \`${config.scope}/<library>.<block>\`.
 
-Change blocks in a workspace and ship them back, rather than editing this repo directly. \`_scratch/\` holds unfinished work and is never published.
+Change blocks in a workspace and ship them back, rather than editing this repo directly. \`_scratch/\` holds unfinished work and is never published. \`_templates/\` holds templates of the universe's own, which \`ash create\` starts new blocks from; make one from a workspace block with \`ash template create\`.
 
 Publishes to ${publishTarget(config)}.
 `
