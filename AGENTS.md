@@ -4,7 +4,7 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 
 ## Spec and model
 
-- `docs/spec.md` (v1.5) is the source of truth. IDs like `S5` or `E2` refer to it; each core module's header lists the IDs it covers. Spec section 11 lists what changed in each version, back to the v1.0 draft, which used "uxiom" for block.
+- `docs/spec.md` (v1.6) is the source of truth. IDs like `S5` or `E2` refer to it; each core module's header lists the IDs it covers. Spec section 11 lists what changed in each version, back to the v1.0 draft, which used "uxiom" for block.
 - The spec is not committed (it carries the author's own scope and hosts), so a fresh clone has no `docs/`. Ask for it rather than guessing what an ID means.
 - An **env** defaults at the universe and can be overridden per library and per block. It offers **kinds** (`node`, ...), and each kind's lifecycle steps are lists of **tasks**. Core decides which blocks run and in what order; the env decides how one block is processed.
 
