@@ -25,6 +25,7 @@ import {
   copyBlockFiles,
   findLibrary,
 } from '../library/index.ts'
+import { type MergeResult, writeMerge } from '../merge/index.ts'
 import { copyTemplate, findTemplate, type Template } from '../template/index.ts'
 import { findUniverseRoot, type Universe } from '../universe/index.ts'
 
@@ -451,6 +452,37 @@ export async function recordBases(
   )
   await writeJson(file, { ...(raw as object), bases: sorted })
   return { root: workspace.root, config: { ...current, bases: sorted } }
+}
+
+// A workspace block's change merged onto its block's newest version (S5).
+export interface WorkspaceMerge {
+  // library.block
+  readonly key: string
+  // The block's directory in the workspace.
+  readonly dir: string
+  // The base the change was made on, and the newest version it merged onto.
+  readonly from: string
+  readonly onto: string
+  readonly result: MergeResult
+}
+
+// Writes a merge into the workspace block and records the version it merged
+// onto as the block's base, and, when the merge left conflicts, the block as
+// merging until they are resolved.
+export async function takeMerge(
+  workspace: Workspace,
+  merge: WorkspaceMerge,
+): Promise<Workspace> {
+  await writeMerge(merge.result, merge.dir)
+  const based = await recordBases(workspace, { [merge.key]: merge.onto })
+  if (merge.result.conflicts.length === 0) return based
+  return recordMerging(based, {
+    [merge.key]: {
+      from: merge.from,
+      onto: merge.onto,
+      files: merge.result.conflicts,
+    },
+  })
 }
 
 // Records blocks a merge left conflicts in, or with undefined, that their

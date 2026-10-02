@@ -1,15 +1,20 @@
 // Ship: verify, compare against bases, assign versions, three-way merge on
 // collision, create new versions of dependents, and write one commit.
-// So far it ships new blocks and changes made on a block's newest version:
-// an unchanged block is skipped, and a change that needs a merge, or that
-// other blocks would cascade from, stops the ship as not implemented yet.
+// So far a change that other blocks would cascade from stops the ship as not
+// implemented yet; an unchanged block is skipped.
 // Spec S1-S7, section 6 (Ship, Ship to scratch).
 
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { runIsolated } from '../build/index.ts'
-import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
+import {
+  type Env,
+  envForVersion,
+  findEnv,
+  findKind,
+  resolveEnv,
+} from '../env/index.ts'
 import { AshError } from '../errors.ts'
 import type { Exec } from '../exec/index.ts'
 import { exists, readJson, writeJson } from '../files.ts'
@@ -38,7 +43,13 @@ import {
   sameBlockFiles,
   versionLabel,
 } from '../library/index.ts'
-import { conflictsLeft } from '../merge/index.ts'
+import {
+  conflictsLeft,
+  mergeBlock,
+  type MergeResult,
+  sameAsBlock,
+  writeMerge,
+} from '../merge/index.ts'
 import type { PipelineEvent } from '../pipeline/index.ts'
 import {
   planPublish,
@@ -57,8 +68,10 @@ import {
   listWorkspaceBlocks,
   recordBases,
   recordMerging,
+  takeMerge,
   type Workspace,
   type WorkspaceBlock,
+  type WorkspaceMerge,
 } from '../workspace/index.ts'
 
 export interface PlannedBlock {
@@ -79,9 +92,21 @@ export interface PlannedBlock {
   readonly target: string
   // The version it changes; undefined for a new block (W6).
   readonly base?: string
+  // When the change was made on an older version than the block's newest,
+  // the newest it was merged onto, and the merge: what the new version is
+  // made of, and what the workspace gets back once it ships (S5).
+  readonly merged?: { readonly onto: string; readonly result: MergeResult }
+  // The env the replaced version was built with, when it is not envId: the
+  // block moves to another env (E3).
+  readonly envFrom?: string
   // What the ship adds to the universe, and removes again if the commit
   // fails: a new block's whole directory, or a changed block's new version.
   readonly created: string
+}
+
+// The version a changed block's new version replaces as its newest (S3).
+export function replacedVersion(item: PlannedBlock): string | undefined {
+  return item.merged?.onto ?? item.base
 }
 
 export interface ShipPlan {
@@ -89,6 +114,19 @@ export interface ShipPlan {
   readonly items: readonly PlannedBlock[]
   // Keys of blocks that match their base, so there is nothing to ship.
   readonly unchanged: readonly string[]
+  // Unchanged blocks whose base is older than their block's newest version,
+  // which `ash update` would move them to.
+  readonly behind: readonly {
+    readonly key: string
+    readonly base: string
+    readonly newest: string
+  }[]
+  // Changes that, merged onto their block's newest version, come out as it:
+  // nothing to ship, and the workspace takes that version.
+  readonly caughtUp: readonly WorkspaceMerge[]
+  // Changes whose merge onto the newest version conflicts. Nothing ships
+  // while there are any; ship writes them into the workspace to resolve.
+  readonly conflicts: readonly WorkspaceMerge[]
 }
 
 // The workspace blocks a ship covers: the named blocks and every block of
@@ -130,19 +168,27 @@ export interface PlanShipOptions {
   readonly registry: Registry
   readonly bump: Bump
   readonly select?: readonly BlockRef[]
+  // Runs git merge-file for changes made on an older version (S5).
+  readonly exec: Exec
 }
 
-// Works out what to ship without building anything. Fails before anything is
-// built on a change that needs a merge or a cascade (not implemented yet), a
-// new block the universe already has, an env or kind this ash doesn't know,
-// and a pin the isolated build could not install.
+// Works out what to ship, merging changes made on older versions onto the
+// newest in memory, without building anything or writing the workspace. A
+// conflicting merge comes back in `conflicts`, for ship to write into the
+// workspace, and the rest of the plan is left out. Fails before anything is
+// built on a change that needs a cascade (not implemented yet), a new block
+// the universe already has, an env or kind this ash doesn't know, and a pin
+// the isolated build could not install.
 export async function planShip(opts: PlanShipOptions): Promise<ShipPlan> {
   const { workspace, universe } = opts
   const blocks = selectBlocks(await listWorkspaceBlocks(workspace), opts.select)
   const items: PlannedBlock[] = []
   const unchanged: string[] = []
-  // Read only once a block has changed, since only a change replaces a
-  // version that others may pin.
+  const behind: { key: string; base: string; newest: string }[] = []
+  const caughtUp: WorkspaceMerge[] = []
+  const conflicts: WorkspaceMerge[] = []
+  // Read once a block with a base comes up: only those can be behind, or
+  // replace a version that others pin.
   let graph: Graph | undefined
   for (const b of blocks) {
     const merging = workspace.config.merging[b.key]
@@ -165,16 +211,34 @@ export async function planShip(opts: PlanShipOptions): Promise<ShipPlan> {
         `${b.key}'s base ${base} is not in the universe at ${baseDir}`,
       )
     }
+    graph ??= await loadGraph(universe)
     if (await sameBlockFiles(b.dir, baseDir)) {
       unchanged.push(b.key)
+      const newest = newestVersion(graph, b.key)?.version
+      if (newest && newest !== base) behind.push({ key: b.key, base, newest })
       continue
     }
-    graph ??= await loadGraph(universe)
-    items.push(await planChangedBlock(b, base, graph, opts))
+    const planned = await planChangedBlock(b, base, baseDir, graph, opts)
+    if ('result' in planned) {
+      ;(planned.result.conflicts.length > 0 ? conflicts : caughtUp).push(
+        planned,
+      )
+    } else {
+      items.push(planned)
+    }
   }
+  const plan = {
+    bump: opts.bump,
+    items,
+    unchanged,
+    behind,
+    caughtUp,
+    conflicts,
+  }
+  if (conflicts.length > 0) return { ...plan, items: [] }
   if (graph) checkDependents(items, graph)
   await checkPins(items, opts)
-  return { bump: opts.bump, items, unchanged }
+  return plan
 }
 
 async function planNewBlock(
@@ -189,51 +253,105 @@ async function planNewBlock(
     )
   }
   const version = bumpVersion(FIRST_BASE, opts.bump)
-  return planBlock(b, library, version, shipped, opts)
+  const file = join(b.dir, 'package.json')
+  if (!(await exists(file))) throw new AshError(`${b.dir} has no package.json`)
+  return planBlock(
+    b,
+    library,
+    version,
+    shipped,
+    await readJson(file),
+    file,
+    opts,
+  )
 }
 
-// Spec S4, S5. A change made on the block's newest version ships as a bump
-// from it. A change made on an older one has to merge onto the newest first.
+// Spec S4, S5. A change ships as a bump from the block's newest version. One
+// made on an older version is merged onto the newest first: a conflict, or a
+// merge that comes out as the newest, is handed back instead of planned.
 async function planChangedBlock(
   b: WorkspaceBlock,
   base: string,
+  baseDir: string,
   graph: Graph,
   opts: PlanShipOptions,
-): Promise<PlannedBlock> {
+): Promise<PlannedBlock | WorkspaceMerge> {
   const newest = newestVersion(graph, b.key)
   if (!newest) {
     throw new AshError(
       `${b.key} has only prereleases, so a change to it can't ship yet`,
     )
   }
-  if (newest.version !== base) {
-    throw new AshError(
-      `${b.key} changed since its base ${base}, but the universe has ${newest.version} now. Merging a change onto a newer version is not implemented yet.`,
-    )
-  }
   const library = await findLibrary(opts.universe, b.library)
-  const version = bumpVersion(base, opts.bump)
+  const file = join(b.dir, 'package.json')
+  let manifest: unknown
+  let merged: PlannedBlock['merged']
+  if (newest.version === base) {
+    if (!(await exists(file))) {
+      throw new AshError(`${b.dir} has no package.json`)
+    }
+    manifest = await readJson(file)
+  } else {
+    const result = await mergeBlock({
+      key: b.key,
+      base: { dir: baseDir, version: base },
+      ours: b.dir,
+      theirs: { dir: newest.dir, version: newest.version },
+      exec: opts.exec,
+    })
+    const merge = { key: b.key, dir: b.dir, from: base, onto: newest.version }
+    if (
+      result.conflicts.length > 0 ||
+      (await sameAsBlock(result, newest.dir))
+    ) {
+      return { ...merge, result }
+    }
+    const bytes = result.files.get('package.json')
+    if (!bytes) throw new AshError(`${b.key}'s merge has no package.json`)
+    try {
+      manifest = JSON.parse(bytes.toString('utf8'))
+    } catch {
+      throw new AshError(`${b.key}'s merged package.json is not JSON`)
+    }
+    merged = { onto: newest.version, result }
+  }
+  const version = bumpVersion(newest.version, opts.bump)
   const target = join(library.dir, b.block, version)
   if (await exists(target)) {
     throw new AshError(`${b.key} already has ${version}, at ${target}`)
   }
-  return { ...(await planBlock(b, library, version, target, opts)), base }
+  const item = await planBlock(
+    b,
+    library,
+    version,
+    target,
+    manifest,
+    file,
+    opts,
+  )
+  const envFrom = envForVersion(newest, opts.universe.config)
+  return {
+    ...item,
+    base,
+    ...(merged && { merged }),
+    ...(envFrom !== item.envId && { envFrom }),
+  }
 }
 
 // The version a workspace block becomes, and what its version directory's
-// package.json says (S6).
+// package.json says (S6), from the block's manifest as `raw`.
 async function planBlock(
   b: WorkspaceBlock,
   library: Library,
   version: string,
   created: string,
+  raw: unknown,
+  file: string,
   opts: PlanShipOptions,
 ): Promise<PlannedBlock> {
   const { universe } = opts
-  const file = join(b.dir, 'package.json')
-  if (!(await exists(file))) throw new AshError(`${b.dir} has no package.json`)
   const name = packageName(universe.config.scope, b.library, b.block)
-  const source = parseBlockManifest(await readJson(file), file, { name })
+  const source = parseBlockManifest(raw, file, { name })
   const { kind, env } = source.ashlar
   const envId = resolveEnv({
     block: env,
@@ -274,10 +392,12 @@ function checkDependents(items: readonly PlannedBlock[], graph: Graph): void {
   const changed = items.filter((item) => item.base !== undefined)
   const { cascaded } = cascadeOf(
     graph,
-    changed.map((item) => `${item.manifest.name}@${item.base}`),
+    changed.map((item) => `${item.manifest.name}@${replacedVersion(item)}`),
   )
   if (cascaded.length === 0) return
-  const pinned = changed.map((item) => `${item.key}@${item.base}`).join(', ')
+  const pinned = changed
+    .map((item) => `${item.key}@${replacedVersion(item)}`)
+    .join(', ')
   throw new AshError(
     `${pinned} would need new versions of the blocks that depend on it: ${cascaded.map(versionLabel).join(', ')}. Shipping a change other blocks depend on is not implemented yet.`,
   )
@@ -303,7 +423,7 @@ async function checkPins(
           `${item.key} pins ${name}, which is new in this ship. Ship ${key} first, then pin the version it gets.`,
         )
       }
-      if (other && other.base === spec) {
+      if (other && replacedVersion(other) === spec) {
         throw new AshError(
           `${item.key} pins ${name}@${spec}, which this ship replaces with ${other.version}. Moving a pin between blocks in one ship is not implemented yet.`,
         )
@@ -352,22 +472,32 @@ export async function runShip(
     for (const item of plan.items) {
       const dir = join(staging, item.key)
       await copyBlockFiles(item.source, dir)
+      if (item.merged) await writeMerge(item.merged.result, dir)
       await writeJson(join(dir, 'package.json'), item.manifest)
       opts.onEvent({ type: 'verify-start', item })
       const kind = findKind(findEnv(opts.envs, item.envId), item.kind)
-      await runIsolated([...kind.build, ...kind.test], {
-        block: {
-          library: item.library,
-          block: item.block,
-          version: item.version,
-          dir,
-          manifest: item.manifest,
-        },
-        envId: item.envId,
-        registries: universe.config.registries,
-        exec,
-        onEvent: opts.onEvent,
-      })
+      try {
+        await runIsolated([...kind.build, ...kind.test], {
+          block: {
+            library: item.library,
+            block: item.block,
+            version: item.version,
+            dir,
+            manifest: item.manifest,
+          },
+          envId: item.envId,
+          registries: universe.config.registries,
+          exec,
+          onEvent: opts.onEvent,
+        })
+      } catch (error) {
+        if (!item.merged) throw error
+        // The merge is in no workspace yet, so say how to get at it.
+        throw new AshError(
+          `${reason(error)}\nThat is your change to ${item.key} merged onto ${item.merged.onto}. Run \`ash update ${item.key}\` to bring the merge into your workspace, fix it there, then ship.`,
+          { cause: error },
+        )
+      }
     }
 
     // Only what this ship creates is committed, or removed again: never an
@@ -400,31 +530,36 @@ export async function runShip(
 }
 
 // Spec S6, W6. Once the ship's commit is in the universe's upstream, each
-// shipped block's workspace copy gets the package.json its version has, so it
-// matches its base exactly, and the workspace records that base. Not before:
-// a rejected push is redone by dropping the commit and shipping again, and a
-// base recorded for a version that was never pushed would make that ship
-// merge from the wrong place.
+// shipped block's workspace copy gets the files its version has (a merged
+// block gets the merge) and its package.json, so it matches its base exactly,
+// and the workspace records that base. A change that was already in the
+// newest version takes that version the same way. Not before: a rejected
+// push is redone by dropping the commit and shipping again, and a base
+// recorded for a version that was never pushed would make that ship merge
+// from the wrong place.
 export async function recordShipped(
   plan: ShipPlan,
   workspace: Workspace,
 ): Promise<Workspace> {
   for (const item of plan.items) {
+    if (item.merged) await writeMerge(item.merged.result, item.source)
     await writeJson(join(item.source, 'package.json'), item.manifest)
   }
   const resolved = plan.items.filter(
     (item) => workspace.config.merging[item.key],
   )
-  const recorded = await recordBases(
+  let recorded = await recordBases(
     workspace,
     Object.fromEntries(plan.items.map((item) => [item.key, item.version])),
   )
-  return resolved.length === 0
-    ? recorded
-    : recordMerging(
-        recorded,
-        Object.fromEntries(resolved.map((item) => [item.key, undefined])),
-      )
+  if (resolved.length > 0) {
+    recorded = await recordMerging(
+      recorded,
+      Object.fromEntries(resolved.map((item) => [item.key, undefined])),
+    )
+  }
+  for (const merge of plan.caughtUp) recorded = await takeMerge(recorded, merge)
+  return recorded
 }
 
 function commitMessage(items: readonly PlannedBlock[]): string {
@@ -434,6 +569,7 @@ function commitMessage(items: readonly PlannedBlock[]): string {
 }
 
 export type ShipEvent =
+  | { readonly type: 'planned'; readonly plan: ShipPlan }
   | RunShipEvent
   | SyncEvent
   | { readonly type: 'publish-planned'; readonly plan: PublishPlan }
@@ -480,7 +616,26 @@ export async function ship(opts: ShipOptions): Promise<ShipResult> {
   })
   const registry = opts.registryFor(universe)
   const plan = await planShip({ ...opts, universe, registry })
-  if (plan.items.length === 0) return { plan, universe }
+  if (plan.conflicts.length > 0) {
+    // Like a rebase that stops: the conflicted blocks get the merge, markers
+    // and all, and nothing is committed. Clean merges stay as they were and
+    // merge the same way next time.
+    let workspace = opts.workspace
+    for (const merge of plan.conflicts) {
+      workspace = await takeMerge(workspace, merge)
+    }
+    const list = plan.conflicts
+      .map((m) => `${m.key} onto ${m.onto} (${m.result.conflicts.join(', ')})`)
+      .join('; ')
+    throw new AshError(
+      `Nothing shipped: merging your changes onto the newest versions conflicts, for ${list}. The workspace now has each merge with conflict markers (<<<<<<< workspace); resolve them, then ship.`,
+    )
+  }
+  onEvent({ type: 'planned', plan })
+  if (plan.items.length === 0) {
+    await recordShipped(plan, opts.workspace)
+    return { plan, universe }
+  }
 
   const { commit } = await runShip(plan, { ...opts, universe })
   const shipped = `shipped as commit ${commit.slice(0, 7)}`

@@ -13,7 +13,7 @@ import { exists } from '../files.ts'
 import { loadGraph, newestVersion } from '../graph/index.ts'
 import { type BlockRef, formatBlockRef } from '../identity/index.ts'
 import { sameBlockFiles } from '../library/index.ts'
-import { conflictsLeft, mergeBlock, writeMerge } from '../merge/index.ts'
+import { conflictsLeft, mergeBlock } from '../merge/index.ts'
 import { selectBlocks } from '../ship/index.ts'
 import {
   type SyncEvent,
@@ -22,8 +22,8 @@ import {
 } from '../universe/index.ts'
 import {
   listWorkspaceBlocks,
-  recordBases,
   recordMerging,
+  takeMerge,
   type Workspace,
 } from '../workspace/index.ts'
 
@@ -123,17 +123,19 @@ export async function updateBlocks(opts: UpdateOptions): Promise<UpdateResult> {
       theirs: { dir: newest.dir, version: newest.version },
       exec,
     })
-    await writeMerge(result, b.dir)
-    workspace = await recordBases(workspace, { [key]: newest.version })
-    const step = { key, from: base, to: newest.version }
-    if (result.conflicts.length === 0) {
-      outcomes.push({ ...step, type: changed ? 'merged' : 'moved' })
-      continue
-    }
-    workspace = await recordMerging(workspace, {
-      [key]: { from: base, onto: newest.version, files: result.conflicts },
+    workspace = await takeMerge(workspace, {
+      key,
+      dir: b.dir,
+      from: base,
+      onto: newest.version,
+      result,
     })
-    outcomes.push({ ...step, type: 'conflicted', files: result.conflicts })
+    const step = { key, from: base, to: newest.version }
+    outcomes.push(
+      result.conflicts.length > 0
+        ? { ...step, type: 'conflicted', files: result.conflicts }
+        : { ...step, type: changed ? 'merged' : 'moved' },
+    )
   }
   return { outcomes, workspace }
 }

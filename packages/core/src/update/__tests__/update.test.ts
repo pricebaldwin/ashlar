@@ -59,6 +59,7 @@ async function setUp() {
       workspace: await loadWorkspace(workspace.root),
       universe,
       envs: [testEnv()],
+      exec: realExec,
       registry: fakeRegistry({}),
       bump: 'patch',
     })

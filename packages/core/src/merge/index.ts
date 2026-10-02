@@ -150,6 +150,24 @@ export async function conflictsLeft(
   return left
 }
 
+// Whether a merge came out exactly as a block directory's files, like the
+// newest version it merged onto, so there is nothing new to ship.
+export async function sameAsBlock(
+  result: MergeResult,
+  dir: string,
+): Promise<boolean> {
+  const paths = await listBlockFiles(dir)
+  if (paths.join('\n') !== [...result.files.keys()].sort().join('\n')) {
+    return false
+  }
+  for (const path of paths) {
+    if (!(await readFile(join(dir, path))).equals(result.files.get(path)!)) {
+      return false
+    }
+  }
+  return true
+}
+
 // Writes a merge into a block directory: its files, its sidecars, and the
 // removal of block files the merge deleted.
 export async function writeMerge(

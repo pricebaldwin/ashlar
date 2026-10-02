@@ -169,6 +169,67 @@ describe('ash ship', () => {
     )
   })
 
+  it('merges a change made on an older version, and stops on a conflict', async () => {
+    const lines = (...l: string[]) => `${l.join('\n')}\n`
+    const { opts, ash, published } = await setUp()
+    const other = { ...opts, cwd: await tempDir() }
+    const theirs = (...argv: string[]) => runAsh(argv, other)
+    const index = (cwd: string) =>
+      join(cwd, 'blocks', 'smoke', 'hello', 'src', 'index.ts')
+
+    await ash('create', 'node', 'smoke.hello')
+    await writeFile(index(opts.cwd), lines('a', 'b', 'c', 'd', 'e'))
+    await ash('ship')
+    await theirs('init')
+    await theirs('add', 'smoke.hello')
+
+    // They ship a change to the last line; we change the first.
+    await writeFile(index(other.cwd), lines('a', 'b', 'c', 'd', 'E'))
+    expect((await theirs('ship')).exitCode).toBe(0)
+    await writeFile(index(opts.cwd), lines('A', 'b', 'c', 'd', 'e'))
+    const merged = await ash('ship')
+    expect(merged.stderr).toBe('')
+    expect(merged.stdout).toContain(
+      `Verifying @acme/smoke.hello@0.0.3 (node, ${TEST_ENV_ID}), your change from 0.0.1 merged onto 0.0.2\n`,
+    )
+    expect(await readFile(index(opts.cwd), 'utf8')).toBe(
+      lines('A', 'b', 'c', 'd', 'E'),
+    )
+    expect((await theirs('ship')).stdout).toBe(
+      'smoke.hello: unchanged since 0.0.2, and the universe has 0.0.3; ash update brings it there\nNothing to ship: every block matches its base.\n',
+    )
+
+    // Both change the middle line.
+    await theirs('update')
+    await writeFile(index(other.cwd), lines('A', 'b', 'theirs', 'd', 'E'))
+    expect((await theirs('ship')).exitCode).toBe(0)
+    await writeFile(index(opts.cwd), lines('A', 'b', 'ours', 'd', 'E'))
+    const conflict = await ash('ship')
+    expect(conflict.exitCode).toBe(1)
+    expect(conflict.stderr).toContain(
+      'Nothing shipped: merging your changes onto the newest versions conflicts, for smoke.hello onto 0.0.4 (src/index.ts).',
+    )
+    expect(await readFile(index(opts.cwd), 'utf8')).toContain(
+      '<<<<<<< workspace\nours\n',
+    )
+    expect((await ash('ship')).stderr).toContain(
+      'smoke.hello still has conflicts from merging onto 0.0.4, in src/index.ts',
+    )
+    await writeFile(index(opts.cwd), lines('A', 'b', 'both', 'd', 'E'))
+    const resolved = await ash('ship')
+    expect(resolved.stderr).toBe('')
+    expect(resolved.stdout).toContain(
+      `Verifying @acme/smoke.hello@0.0.5 (node, ${TEST_ENV_ID}), changed from 0.0.4\n`,
+    )
+    expect(published).toEqual([
+      '@acme/smoke.hello@0.0.1',
+      '@acme/smoke.hello@0.0.2',
+      '@acme/smoke.hello@0.0.3',
+      '@acme/smoke.hello@0.0.4',
+      '@acme/smoke.hello@0.0.5',
+    ])
+  })
+
   it('stops before publishing when the push fails, leaving the workspace as it was', async () => {
     const npm = scriptedNpm()
     let reject = true

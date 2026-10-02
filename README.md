@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, and `ash graph` work, but ship can't yet merge a change onto a version someone else shipped, or give new versions to the blocks that depend on a changed one. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, and `ash graph` work, but ship can't yet give new versions to the blocks that depend on a changed one. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -85,7 +85,6 @@ If the universe has a git upstream, `ash ship` and `ash library create` pull bef
 
 Not supported yet:
 
-- A change made on an older version than the block's newest, because someone shipped it in between. Ship stops rather than drop their change: run `ash update` to merge yours onto the newest version, then ship.
 - A change to a block that other blocks depend on. Ship stops rather than leave them pinned to the version it replaces, until it can give them new versions too. `ash graph <block>` shows which blocks those are.
 - A new block that pins another block new in the same ship. Ship the first, then pin the version it got.
 - A pin on a universe block that is not published yet. Ship refuses it before building and says to run `ash publish`.
@@ -100,7 +99,9 @@ ash add smoke                  # the newest version of every block in the librar
 
 `ash add` copies the version from your local copy of the universe exactly as it is, `package.json` included, and records it as the block's base, so `ash ship` finds nothing to do until you change it. It does not fetch, so a block someone else just shipped appears after your next command that pulls. Once changed, `ash ship` makes the next version from it: a patch by default, or `--minor` or `--major`, as with a new block. See the limits above.
 
-When the universe has a newer version than the one you started from, `ash update` brings your blocks onto it. It pulls the universe first, then moves each unchanged block to its newest version and merges your changes into a changed one, file by file, as git would; `ash update smoke.hello` does just that block. If both sides changed the same lines, the file gets conflict markers (`<<<<<<< workspace`, then the base, then the universe's version) and the command fails, listing the files. Edit them into shape; for a binary file both sides changed, your bytes stay in place and the universe's sit beside it as `.<file>.from-<version>`, which you delete once the file is right. Until every marker and sidecar is gone, `ash update` leaves the block alone and `ash ship` refuses it.
+When someone else shipped a newer version of a block after you started from it, `ash ship` merges your change onto that newest version, file by file as git would, and ships the result as the next version from it; your workspace gets the merged files once the ship is pushed. If the merge comes out exactly as the newest version, there is nothing to ship, and your workspace takes that version. If both sides changed the same lines, nothing ships: the files get conflict markers (`<<<<<<< workspace`, then the base, then the universe's version) and ship lists them. Edit them into shape; for a binary file both sides changed, your bytes stay in place and the universe's sit beside it as `.<file>.from-<version>`, which you delete once the file is right. Until every marker and sidecar is gone, `ash ship` refuses the block. If a merge is clean but fails its tests, nothing is written anywhere, and ship says to run `ash update` for it.
+
+`ash update` does the same merge without shipping: it pulls the universe first, then moves each unchanged block to its newest version and merges your changes into a changed one, stopping the same way on conflicts; `ash update smoke.hello` does just that block. Use it to get someone's newer version before you start, or to bring a merge into your workspace to fix.
 
 ### Templates of your own
 

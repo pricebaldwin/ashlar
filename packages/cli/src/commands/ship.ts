@@ -26,9 +26,8 @@ function flag(brief: string) {
   return { kind: 'boolean', brief, optional: true, withNegated: false } as const
 }
 
-// Spec S1-S7, V8, X1, section 6 (Ship). Ships new blocks and changes made on
-// a block's newest version so far; a change that needs a merge or a cascade
-// stops with "not implemented yet", and so does --scratch.
+// Spec S1-S7, V8, X1, section 6 (Ship). A change that needs a cascade stops
+// with "not implemented yet" so far, and so does --scratch.
 export const shipCommand = buildCommand({
   func(this: AshContext, flags: ShipFlags, ...blocks: string[]) {
     if (flags.scratch) return notImplemented('ship --scratch')
@@ -62,7 +61,7 @@ export const shipCommand = buildCommand({
       if (!result.commit) {
         write(
           this,
-          result.plan.unchanged.length > 0
+          result.plan.unchanged.length + result.plan.caughtUp.length > 0
             ? 'Nothing to ship: every block matches its base.'
             : 'Nothing to ship: this workspace has no blocks yet. Start one with `ash create`.',
         )
@@ -103,17 +102,36 @@ function report(ctx: AshContext, event: ShipEvent, verified: string[]): void {
     case 'pushed':
       write(ctx, describeSync(event))
       return
-    case 'verify-start':
-      verified.push(event.item.label)
+    case 'planned':
+      for (const m of event.plan.caughtUp) {
+        write(
+          ctx,
+          `${m.key}: your change is already in ${m.onto}, so the workspace takes ${m.onto} as its base`,
+        )
+      }
+      for (const b of event.plan.behind) {
+        write(
+          ctx,
+          `${b.key}: unchanged since ${b.base}, and the universe has ${b.newest}; ash update brings it there`,
+        )
+      }
+      return
+    case 'verify-start': {
+      const { item } = event
+      verified.push(item.label)
+      const from =
+        item.base === undefined
+          ? ''
+          : item.merged
+            ? `, your change from ${item.base} merged onto ${item.merged.onto}`
+            : `, changed from ${item.base}`
+      const env = item.envFrom ? `, moving from ${item.envFrom}` : ''
       write(
         ctx,
-        `Verifying ${event.item.label} (${event.item.kind}, ${event.item.envId})${
-          event.item.base === undefined
-            ? ''
-            : `, changed from ${event.item.base}`
-        }`,
+        `Verifying ${item.label} (${item.kind}, ${item.envId})${from}${env}`,
       )
       return
+    }
     case 'committed':
       write(
         ctx,

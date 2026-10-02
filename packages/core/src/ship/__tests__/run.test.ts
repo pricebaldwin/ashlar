@@ -10,6 +10,7 @@ import {
   type TestStep,
   tempDir,
   testEnv,
+  writeVersion,
 } from '../../testing.ts'
 import {
   createBlock,
@@ -45,6 +46,7 @@ async function setUp(
       workspace,
       universe,
       envs,
+      exec: realExec,
       registry: fakeRegistry({}),
       bump: 'patch',
     })
@@ -118,6 +120,7 @@ describe('runShip', () => {
       workspace,
       universe,
       envs,
+      exec: realExec,
       registry: fakeRegistry({}),
       bump: 'patch',
     })
@@ -133,6 +136,7 @@ describe('runShip', () => {
       workspace: after,
       universe,
       envs,
+      exec: realExec,
       registry: fakeRegistry({}),
       bump: 'patch',
     })
@@ -208,6 +212,7 @@ describe('runShip', () => {
         workspace,
         universe: s.universe,
         envs: s.envs,
+        exec: realExec,
         registry: fakeRegistry({}),
         bump: 'patch',
       })
@@ -275,6 +280,83 @@ describe('runShip', () => {
         '0.0.1/src/index.ts',
       ])
       expect(await git(['status', '--porcelain'], universe.root)).toBe('')
+    })
+  })
+
+  describe('a change merged onto a newer version', () => {
+    const lines = (...l: string[]) => `${l.join('\n')}\n`
+    // Ships hello as 0.0.1, puts a 0.0.2 that changed its last line in the
+    // universe, and changes its first line in the workspace.
+    async function merged(opts: Parameters<typeof setUp>[0] = {}) {
+      const s = await setUp(opts)
+      const hello = join(s.workspace.root, 'blocks', 'smoke', 'hello')
+      const index = join(hello, 'src', 'index.ts')
+      await writeFile(index, lines('a', 'b', 'c', 'd', 'e'))
+      const first = await s.plan()
+      await runShip(first, { ...s, exec: realExec, onEvent: () => {} })
+      const workspace = await recordShipped(first, s.workspace)
+      await writeVersion(s.universe, 'smoke', 'hello', '0.0.2', {
+        files: {
+          'src/index.ts': lines('a', 'b', 'c', 'd', 'E'),
+          'src/__tests__/index.test.ts': '// tests @acme/smoke.hello\n',
+        },
+      })
+      await writeFile(index, lines('A', 'b', 'c', 'd', 'e'))
+      const plan = await planShip({
+        workspace,
+        universe: s.universe,
+        envs: s.envs,
+        exec: realExec,
+        registry: fakeRegistry({}),
+        bump: 'patch',
+        select: [{ type: 'block', library: 'smoke', block: 'hello' }],
+      })
+      const ship = () =>
+        runShip(plan, {
+          workspace,
+          universe: s.universe,
+          envs: s.envs,
+          exec: realExec,
+          onEvent: () => {},
+        })
+      return { ...s, workspace, hello, index, plan, ship }
+    }
+
+    it('commits the merge, and the workspace gets it once recorded', async () => {
+      const { universe, workspace, hello, index, plan, ship } = await merged()
+      expect(plan.items.map((i) => i.label)).toEqual([
+        '@acme/smoke.hello@0.0.3',
+      ])
+      await ship()
+      const committed = join(universe.root, 'smoke', 'hello', '0.0.3')
+      expect(await readFile(join(committed, 'src', 'index.ts'), 'utf8')).toBe(
+        lines('A', 'b', 'c', 'd', 'E'),
+      )
+      // Untouched until the push.
+      expect(await readFile(index, 'utf8')).toBe(lines('A', 'b', 'c', 'd', 'e'))
+      const recorded = await recordShipped(plan, workspace)
+      expect(recorded.config.bases['smoke.hello']).toBe('0.0.3')
+      expect(await listBlockFiles(hello)).toEqual(
+        await listBlockFiles(committed),
+      )
+      expect(await readFile(index, 'utf8')).toBe(lines('A', 'b', 'c', 'd', 'E'))
+      expect(await readFile(join(hello, 'package.json'), 'utf8')).toBe(
+        await readFile(join(committed, 'package.json'), 'utf8'),
+      )
+    })
+
+    it('says how to get at a merge that fails its tests', async () => {
+      const { universe, index, ship } = await merged({
+        fail: (step, label) =>
+          step === 'test' && label.endsWith('0.0.3') ? '1 failed' : undefined,
+      })
+      await expect(ship()).rejects.toThrow(
+        'That is your change to smoke.hello merged onto 0.0.2. Run `ash update smoke.hello` to bring the merge into your workspace, fix it there, then ship.',
+      )
+      await expect(
+        access(join(universe.root, 'smoke', 'hello', '0.0.3')),
+      ).rejects.toThrow()
+      expect(await readFile(index, 'utf8')).toBe(lines('A', 'b', 'c', 'd', 'e'))
     })
   })
 })

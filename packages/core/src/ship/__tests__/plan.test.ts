@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Env } from '../../env/index.ts'
+import { realExec } from '../../exec/index.ts'
 import {
   type BlockRef,
   type Bump,
@@ -47,6 +48,7 @@ describe('planShip', () => {
       workspace,
       universe,
       envs,
+      exec: realExec,
       registry: fakeRegistry({}),
       bump: 'patch',
     })
@@ -79,6 +81,7 @@ describe('planShip', () => {
       workspace,
       universe,
       envs,
+      exec: realExec,
       registry: fakeRegistry({}),
       bump,
     })
@@ -98,6 +101,7 @@ describe('planShip', () => {
       workspace,
       universe,
       envs,
+      exec: realExec,
       registry: fakeRegistry({}),
       bump: 'patch',
     })
@@ -125,6 +129,7 @@ describe('planShip', () => {
         workspace,
         universe,
         envs,
+        exec: realExec,
         registry: fakeRegistry({}),
         bump: 'patch',
         select: refs,
@@ -187,6 +192,7 @@ describe('planShip', () => {
           workspace,
           universe: s.universe,
           envs: s.envs,
+          exec: realExec,
           registry: fakeRegistry({}),
           bump,
         })
@@ -234,13 +240,105 @@ describe('planShip', () => {
       expect((await plan(bump)).items[0]!.version).toBe(version)
     })
 
-    it('refuses a change made on an older version, until merging exists', async () => {
-      const { universe, plan, change } = await shippedHello()
-      await writeVersion(universe, 'smoke', 'hello', '1.0.1')
-      await change()
-      await expect(plan()).rejects.toThrow(
-        'smoke.hello changed since its base 1.0.0, but the universe has 1.0.1 now. Merging a change onto a newer version is not implemented yet.',
-      )
+    describe('a change made on an older version', () => {
+      const lines = (...l: string[]) => `${l.join('\n')}\n`
+      // hello's 1.0.0 in the workspace, then 1.0.1 in the universe, which
+      // changed the last line of src/index.ts.
+      async function behindHello(tip: Record<string, unknown> = {}) {
+        const s = await shippedHello()
+        const index = join(s.dir, 'src', 'index.ts')
+        const original = lines('a', 'b', 'c', 'd', 'e')
+        await writeFile(index, original)
+        await writeFile(
+          join(s.universe.root, 'smoke', 'hello', '1.0.0', 'src', 'index.ts'),
+          original,
+        )
+        await writeVersion(s.universe, 'smoke', 'hello', '1.0.1', {
+          manifest: tip,
+          files: {
+            'src/index.ts': lines('a', 'b', 'c', 'd', 'E'),
+            'src/__tests__/index.test.ts': '// tests @acme/smoke.hello\n',
+          },
+        })
+        const edit = (...l: string[]) => writeFile(index, lines(...l))
+        return { ...s, index, edit }
+      }
+
+      it('merges onto the newest version and bumps from it', async () => {
+        const { universe, plan, edit } = await behindHello()
+        await edit('A', 'b', 'c', 'd', 'e')
+        const { items, conflicts, caughtUp } = await plan()
+        expect(conflicts).toEqual([])
+        expect(caughtUp).toEqual([])
+        expect(items).toHaveLength(1)
+        const [item] = items
+        expect(item).toMatchObject({
+          label: '@acme/smoke.hello@1.0.2',
+          base: '1.0.0',
+          target: join(universe.root, 'smoke', 'hello', '1.0.2'),
+        })
+        expect(item!.merged!.onto).toBe('1.0.1')
+        expect(item!.merged!.result.files.get('src/index.ts')!.toString()).toBe(
+          lines('A', 'b', 'c', 'd', 'E'),
+        )
+        expect(item!.manifest.version).toBe('1.0.2')
+        expect(item!.envFrom).toBeUndefined()
+      })
+
+      it('hands back a merge that conflicts, planning nothing', async () => {
+        const { plan, edit } = await behindHello()
+        await edit('a', 'b', 'c', 'd', 'x')
+        const { items, conflicts } = await plan()
+        expect(items).toEqual([])
+        expect(conflicts.map((m) => [m.key, m.from, m.onto])).toEqual([
+          ['smoke.hello', '1.0.0', '1.0.1'],
+        ])
+        expect(conflicts[0]!.result.conflicts).toEqual(['src/index.ts'])
+      })
+
+      it('ships nothing for a change the newest version already has', async () => {
+        const { plan, edit } = await behindHello()
+        await edit('a', 'b', 'c', 'd', 'E')
+        const { items, caughtUp } = await plan()
+        expect(items).toEqual([])
+        expect(caughtUp.map((m) => [m.key, m.onto])).toEqual([
+          ['smoke.hello', '1.0.1'],
+        ])
+      })
+
+      it('notes an unchanged block whose base is behind', async () => {
+        const { plan } = await behindHello()
+        expect(await plan()).toMatchObject({
+          items: [],
+          unchanged: ['smoke.hello'],
+          behind: [{ key: 'smoke.hello', base: '1.0.0', newest: '1.0.1' }],
+        })
+      })
+
+      it('says when the block moves to another env', async () => {
+        const { plan, edit } = await behindHello({
+          ashlar: { builtWith: '@acme/env-old@1.0.0' },
+        })
+        await edit('A', 'b', 'c', 'd', 'e')
+        expect((await plan()).items[0]!.envFrom).toBe('@acme/env-old@1.0.0')
+      })
+
+      it('counts dependents of the newest version, not of the base', async () => {
+        const { universe, plan, edit } = await behindHello()
+        await writeVersion(universe, 'smoke', 'card', '1.0.0', {
+          manifest: { dependencies: { '@acme/smoke.hello': '1.0.0' } },
+        })
+        await edit('A', 'b', 'c', 'd', 'e')
+        expect((await plan()).items.map((i) => i.label)).toEqual([
+          '@acme/smoke.hello@1.0.2',
+        ])
+        await writeVersion(universe, 'smoke', 'page', '1.0.0', {
+          manifest: { dependencies: { '@acme/smoke.hello': '1.0.1' } },
+        })
+        await expect(plan()).rejects.toThrow(
+          'smoke.hello@1.0.1 would need new versions of the blocks that depend on it: @acme/smoke.page@1.0.0.',
+        )
+      })
     })
 
     it('refuses a change to a block with only prereleases', async () => {
@@ -292,6 +390,7 @@ describe('planShip', () => {
           workspace,
           universe: s.universe,
           envs: s.envs,
+          exec: realExec,
           registry: fakeRegistry({ '@acme/smoke.hello': ['1.0.0'] }),
           bump: 'patch',
         }),
@@ -315,6 +414,7 @@ describe('planShip', () => {
           workspace: based,
           universe,
           envs,
+          exec: realExec,
           registry: fakeRegistry({}),
           bump: 'patch',
         }),
@@ -331,6 +431,7 @@ describe('planShip', () => {
         workspace,
         universe,
         envs,
+        exec: realExec,
         registry: fakeRegistry({}),
         bump: 'patch',
       }),
@@ -348,6 +449,7 @@ describe('planShip', () => {
         workspace,
         universe,
         envs,
+        exec: realExec,
         registry: fakeRegistry({}),
         bump: 'patch',
       }),
@@ -363,6 +465,7 @@ describe('planShip', () => {
         workspace,
         universe,
         envs,
+        exec: realExec,
         registry: fakeRegistry({}),
         bump: 'patch',
       }),
@@ -382,6 +485,7 @@ describe('planShip', () => {
         workspace,
         universe,
         envs,
+        exec: realExec,
         registry: fakeRegistry(have),
         bump: 'patch',
       })
@@ -422,6 +526,7 @@ describe('planShip', () => {
           workspace,
           universe,
           envs,
+          exec: realExec,
           registry: fakeRegistry({}),
           bump: 'patch',
         }),
