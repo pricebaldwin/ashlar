@@ -31,7 +31,13 @@ import {
   initWorkspace,
   type Workspace,
 } from '../../workspace/index.ts'
-import { harnessRoot, planHarness, writeHarness } from '../index.ts'
+import {
+  appPeerProblems,
+  harnessRoot,
+  linkApp,
+  planHarness,
+  writeHarness,
+} from '../index.ts'
 
 // testEnv's node kind as three kinds with env-default's rules, each with a
 // toolchain and an editor tsconfig, so what the harness merges shows.
@@ -340,4 +346,71 @@ describe('writeHarness', () => {
       ),
     ).toBe(await realpath(join(rules, 'src', 'index.ts')))
   }, 120_000)
+})
+
+describe('linkApp', () => {
+  it('adds and removes only its own links, and writes only on a change', async () => {
+    const s = await setUp()
+    expect(await linkApp(s.workspace, {})).toBeUndefined()
+    const file = join(s.workspace.root, 'package.json')
+    await writeJson(file, {
+      name: 'game',
+      dependencies: {
+        react: '19.3.0',
+        '@acme/game.old': 'link:.ashlar/harness/packages/game.old',
+        '@acme/game.mine': '1.0.0',
+      },
+    })
+    const links = {
+      '@acme/game.rules': 'link:.ashlar/harness/packages/game.rules',
+      '@acme/game.mine': 'link:.ashlar/harness/packages/game.mine',
+    }
+    expect(await linkApp(s.workspace, links)).toEqual({
+      added: ['@acme/game.rules'],
+      removed: ['@acme/game.old'],
+      kept: ['@acme/game.mine'],
+    })
+    const written = await readFile(file, 'utf8')
+    expect(JSON.parse(written)).toEqual({
+      name: 'game',
+      dependencies: {
+        '@acme/game.mine': '1.0.0',
+        '@acme/game.rules': 'link:.ashlar/harness/packages/game.rules',
+        react: '19.3.0',
+      },
+    })
+    expect(await linkApp(s.workspace, links)).toEqual({
+      added: [],
+      removed: [],
+      kept: ['@acme/game.mine'],
+    })
+    expect(await readFile(file, 'utf8')).toBe(written)
+  })
+})
+
+describe('appPeerProblems', () => {
+  it('warns when the app declares a peer the blocks were not built for', async () => {
+    const s = await setUp()
+    const node = testEnv().kinds.node!
+    const envs: Env[] = [
+      {
+        id: TEST_ENV_ID,
+        kinds: {
+          'react-client': {
+            ...node,
+            dev: { ...node.dev!, peers: { react: '^19.3.0' } },
+          },
+        },
+      },
+    ]
+    await block({ ...s, envs }, 'board', 'react-client')
+    const plan = await planHarness({ ...s, envs, registry: fakeRegistry({}) })
+    const file = join(s.workspace.root, 'package.json')
+    await writeJson(file, { dependencies: { react: '^18.2.0' } })
+    expect(await appPeerProblems(s.workspace, plan, envs)).toEqual([
+      'the app depends on react ^18.2.0, but react-client blocks are built for react ^19.3.0; use a version both allow, so the app has one react',
+    ])
+    await writeJson(file, { dependencies: { react: '19.3.0' } })
+    expect(await appPeerProblems(s.workspace, plan, envs)).toEqual([])
+  })
 })

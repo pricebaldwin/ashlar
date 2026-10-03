@@ -1,5 +1,6 @@
 import {
   AshError,
+  hasApp,
   parseBlockRef,
   resolveUniverse,
   resolveWorkspace,
@@ -37,6 +38,13 @@ export const updateCommand = buildCommand({
         return
       }
       for (const outcome of outcomes) write(this, describe(outcome))
+      const moved = outcomes.some(
+        (o) =>
+          o.type === 'moved' || o.type === 'merged' || o.type === 'conflicted',
+      )
+      if (moved && (await hasApp(workspace))) {
+        write(this, "Run ash init to bring your app's harness up to date.")
+      }
       const stuck = outcomes.filter(
         (o) => o.type === 'conflicted' || o.type === 'unresolved',
       )

@@ -20,11 +20,12 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { intersects, validRange } from 'semver'
 import { kindPinProblem } from '../deps/index.ts'
 import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
 import { AshError } from '../errors.ts'
 import { type Exec, run } from '../exec/index.ts'
-import { exists, readJson } from '../files.ts'
+import { exists, isRecord, readJson } from '../files.ts'
 import { loadGraph, pinsOf } from '../graph/index.ts'
 import { bumpVersion, FIRST_BASE, packageName } from '../identity/index.ts'
 import { findLibrary, parseBlockManifest } from '../library/index.ts'
@@ -354,6 +355,121 @@ export async function writeHarness(
   )
   await writeText(stateFile, state)
   return { installed: true }
+}
+
+// The prefix of every entry ash owns in an app's package.json.
+const LINK_PREFIX = `link:${WORKSPACE_DIR}/${HARNESS_DIR}/${PACKAGES_DIR}/`
+
+export interface AppLinks {
+  readonly added: readonly string[]
+  readonly removed: readonly string[]
+  // Names the app depends on some other way, left as they are.
+  readonly kept: readonly string[]
+}
+
+// Whether the workspace root holds an app: a package.json of its own.
+export async function hasApp(workspace: Workspace): Promise<boolean> {
+  return exists(join(workspace.root, 'package.json'))
+}
+
+// Keeps the app's dependencies on the harness's dev packages in step with
+// the workspace's blocks: adds a link for each block and removes those for
+// blocks that are gone. Only entries valued link:.ashlar/harness/packages/
+// are ash's; an entry of the same name with another value is the app's own
+// and is left alone. Writes only when something changed, and never runs the
+// app's install. Undefined when there is no app.
+export async function linkApp(
+  workspace: Workspace,
+  links: Readonly<Record<string, string>>,
+): Promise<AppLinks | undefined> {
+  const file = join(workspace.root, 'package.json')
+  if (!(await exists(file))) return undefined
+  const raw = await readJson(file)
+  if (!isRecord(raw)) throw new AshError(`${file}: expected a JSON object`)
+  const current = isRecord(raw.dependencies) ? raw.dependencies : {}
+  const ours = (spec: unknown) =>
+    typeof spec === 'string' && spec.startsWith(LINK_PREFIX)
+  const next: Record<string, unknown> = { ...current }
+  const added: string[] = []
+  const removed: string[] = []
+  const kept: string[] = []
+  for (const [name, spec] of Object.entries(current)) {
+    if (ours(spec) && links[name] === undefined) {
+      delete next[name]
+      removed.push(name)
+    }
+  }
+  for (const [name, spec] of Object.entries(links)) {
+    const was = current[name]
+    if (was === spec) continue
+    if (was !== undefined && !ours(was)) {
+      kept.push(name)
+      continue
+    }
+    next[name] = spec
+    added.push(name)
+  }
+  if (added.length > 0 || removed.length > 0) {
+    const dependencies = Object.fromEntries(
+      Object.keys(next)
+        .sort()
+        .map((name) => [name, next[name]]),
+    )
+    await writeFile(file, json({ ...raw, dependencies }))
+  }
+  return { added, removed, kept }
+}
+
+// Spec D2. An app that uses blocks of a kind with peers, like react-client,
+// must declare those at a version the blocks were built for, or it ends up
+// with two copies or the wrong one.
+export async function appPeerProblems(
+  workspace: Workspace,
+  plan: HarnessPlan,
+  envs: readonly Env[],
+): Promise<string[]> {
+  const file = join(workspace.root, 'package.json')
+  if (!(await exists(file))) return []
+  const raw = await readJson(file)
+  if (!isRecord(raw)) return []
+  const declared = {
+    ...(isRecord(raw.devDependencies) ? raw.devDependencies : {}),
+    ...(isRecord(raw.dependencies) ? raw.dependencies : {}),
+  }
+  const problems = new Set<string>()
+  for (const p of plan.packages) {
+    const peers = findKind(findEnv(envs, p.envId), p.kind).dev!.peers
+    for (const [name, range] of Object.entries(peers)) {
+      const app = declared[name]
+      if (typeof app !== 'string' || validRange(app) === null) continue
+      if (!intersects(app, range)) {
+        problems.add(
+          `the app depends on ${name} ${app}, but ${p.kind} blocks are built for ${name} ${range}; use a version both allow, so the app has one ${name}`,
+        )
+      }
+    }
+  }
+  return [...problems]
+}
+
+export interface RefreshedHarness {
+  readonly plan: HarnessPlan
+  readonly installed: boolean
+  // Undefined when the workspace root holds no app.
+  readonly app?: AppLinks
+  readonly warnings: readonly string[]
+}
+
+// Spec W3. What `ash init` does at a workspace root: plans and writes the
+// harness, installs it when needed, and links its dev packages into the app.
+export async function refreshHarness(
+  opts: PlanHarnessOptions & { readonly exec: Exec },
+): Promise<RefreshedHarness> {
+  const plan = await planHarness(opts)
+  const { installed } = await writeHarness(plan, opts)
+  const app = await linkApp(opts.workspace, plan.links)
+  const warnings = await appPeerProblems(opts.workspace, plan, opts.envs)
+  return { plan, installed, ...(app && { app }), warnings }
 }
 
 // What decides the install: each dev package's manifest, and the registries.

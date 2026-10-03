@@ -2,6 +2,7 @@ import {
   AshError,
   checkNewBlock,
   createBlock,
+  hasApp,
   type NewBlock,
   parseBlockRef,
   resolveUniverse,
@@ -72,6 +73,9 @@ export const createCommand = buildCommand({
         `Created ${created.name} at ${relative(this.cwd, created.dir)} (${from}${created.kind}, ${created.envId})`,
       )
       write(this, 'Next: write it and its tests, then ash ship')
+      if (await hasApp(workspace)) {
+        write(this, 'Run ash init to link it into your app.')
+      }
     })
   },
   parameters: {

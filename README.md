@@ -117,6 +117,29 @@ When someone else shipped a newer version of a block after you started from it, 
 
 `ash update` does the same merge without shipping: it pulls the universe first, then moves each unchanged block to its newest version and merges your changes into a changed one, stopping the same way on conflicts; `ash update smoke.hello` does just that block. Use it to get someone's newer version before you start, or to bring a merge into your workspace to fix.
 
+### Use blocks in an app
+
+A workspace can be an app's own repo, so the app uses its blocks as live source while you build both. Commit `.ashlar/workspace.json` and `blocks/` with the app; ash keeps everything it generates out of git.
+
+```
+pnpm create vite game --template react-ts   # or any pnpm app with a package.json
+cd game
+ash init                          # makes the app's directory a workspace
+ash create shared game.rules      # rules both sides use
+ash create node game.server       # server code; may pin node and shared blocks
+ash create react-client game.board  # UI; may pin react-client and shared blocks
+ash init                          # installs the harness, links the blocks into package.json
+pnpm install                      # the app's own install, which ash never runs
+```
+
+Rerun `ash init` whenever you create, add, or remove a block, or change a block's dependencies; it says when there is nothing to do. It keeps a pnpm workspace in `.ashlar/harness/` with one package per block that exports the block's source in place, and adds a `"@acme/game.rules": "link:.ashlar/harness/packages/game.rules"` entry per block to the app's `dependencies` (the only entries it touches; an entry of the same name you wrote yourself is left alone). So the app imports `@acme/game.rules` as usual, and every tool sees the source under `blocks/`:
+
+- Vite serves block source directly, with hot reload. Add `resolve: { dedupe: ['react', 'react-dom'] }` to `vite.config`, or a production build carries a second React; `ash init` warns when the app's React is not the one react-client blocks are built for (`^19.3.0`).
+- Node 24 runs the server and its blocks as TypeScript, with no build step: `node --watch src/server/main.ts` restarts when a block changes. Node only strips types, so blocks the server imports can't use `enum`, `namespace`, or parameter properties; set `"erasableSyntaxOnly": true` in the server's tsconfig to catch them.
+- Your editor gets each block's kind settings through a generated `blocks/tsconfig.json`, so a `shared` block shows `console` as an error.
+
+A block only says what it pins; its version comes from shipping. A pin on another block in the workspace is linked to that block's source when it names the block's base version (or, for a block not shipped yet, its first version, `0.0.1`); any other version installs from your registry. Blocks created before ash wrote `"type": "module"` into new ones need it added, or Node warns about every file. After a fresh clone, run `ash init` before or after `pnpm install`; the links work once both have run. The app must install with pnpm: npm has no `link:` entries, so npm and yarn apps are not supported yet.
+
 ### Templates of your own
 
 Every kind is also a template of its name. To start new blocks from something of your own, such as a component with the dependencies and test setup you always use, build it as a block in a workspace and turn it into a template:

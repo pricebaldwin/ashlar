@@ -1,7 +1,7 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { updateUserConfig } from '@ashlar/core'
-import { makeUniverse, tempDir } from '@ashlar/core/testing'
+import { makeUniverse, tempDir, testEnv } from '@ashlar/core/testing'
 import { describe, expect, it } from 'vitest'
 import { runAsh } from '../test-context.ts'
 
@@ -56,5 +56,72 @@ describe('ash init', () => {
     const result = await runAsh(['init'], { cwd: await tempDir() })
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain('Run `ash setup`')
+  })
+
+  describe('in a workspace with an app', () => {
+    // An app's package.json at the workspace root, and two blocks.
+    async function withApp() {
+      const universe = await makeUniverse({
+        scope: '@acme',
+        libraries: ['smoke'],
+      })
+      const configDir = await tempDir()
+      await updateUserConfig(configDir, { universe: universe.root })
+      const cwd = await tempDir()
+      const opts = { cwd, configDir, envs: [testEnv()] }
+      const ash = (...argv: string[]) => runAsh(argv, opts)
+      await writeFile(
+        join(cwd, 'package.json'),
+        `${JSON.stringify({ name: 'game', private: true }, null, 2)}\n`,
+      )
+      await ash('init')
+      return { cwd, ash }
+    }
+
+    it('installs the harness and links the blocks into the app, once', async () => {
+      const { cwd, ash } = await withApp()
+      const created = await ash('create', 'node', 'smoke.hello')
+      expect(created.stdout).toContain('Run ash init to link it into your app.')
+      await ash('create', 'node', 'smoke.world')
+      const first = await ash('init')
+      expect(first.stderr).toBe('')
+      expect(first.stdout).toBe(
+        [
+          `Already a workspace for @acme at ${cwd}`,
+          'Harness: 2 blocks in .ashlar/harness/, installed',
+          'Linked @acme/smoke.hello into package.json',
+          'Linked @acme/smoke.world into package.json',
+          'Next: pnpm install, so the app sees the change',
+          '',
+        ].join('\n'),
+      )
+      expect(
+        JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8')),
+      ).toEqual({
+        name: 'game',
+        private: true,
+        dependencies: {
+          '@acme/smoke.hello': 'link:.ashlar/harness/packages/smoke.hello',
+          '@acme/smoke.world': 'link:.ashlar/harness/packages/smoke.world',
+        },
+      })
+      expect((await ash('init')).stdout).toBe(
+        `Already a workspace for @acme at ${cwd}\nHarness: 2 blocks in .ashlar/harness/, up to date\n`,
+      )
+    }, 120_000)
+
+    it('unlinks a block that is gone', async () => {
+      const { cwd, ash } = await withApp()
+      await ash('create', 'node', 'smoke.hello')
+      await ash('init')
+      await rm(join(cwd, 'blocks', 'smoke', 'hello'), { recursive: true })
+      const result = await ash('init')
+      expect(result.stdout).toContain(
+        'Unlinked @acme/smoke.hello from package.json',
+      )
+      expect(
+        JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8')),
+      ).toEqual({ name: 'game', private: true, dependencies: {} })
+    }, 120_000)
   })
 })

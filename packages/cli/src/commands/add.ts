@@ -1,6 +1,7 @@
 import { relative } from 'node:path'
 import {
   addBlocks,
+  hasApp,
   parseBlockRef,
   resolveUniverse,
   resolveWorkspace,
@@ -37,6 +38,9 @@ export const addCommand = buildCommand({
       for (const { key, why } of skipped) write(this, `Left out ${key}: ${why}`)
       if (added.length > 0) {
         write(this, 'Next: make your changes, then ash ship')
+        if (await hasApp(workspace)) {
+          write(this, 'Run ash init to link them into your app.')
+        }
       }
     })
   },

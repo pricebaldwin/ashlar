@@ -80,7 +80,7 @@ exports[`app > keeps the documented surface stable > ash init 1`] = `
   ash init
   ash init --help
 
-Set up the current directory as a workspace
+Set up the current directory as a workspace, or bring its harness up to date
 
 FLAGS
   -h --help  Print help information and exit
