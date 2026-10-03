@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type Exec, realExec, updateUserConfig } from '@ashlar/core'
 import { makeUniverse, tempDir, testEnv } from '@ashlar/core/testing'
@@ -71,6 +71,21 @@ describe('ash install', () => {
       ),
     )
     expect(dev.dependencies).toEqual({ 'left-pad': '^1.3.0' })
+  })
+
+  it('says when it links a block into the app, and that its install is next', async () => {
+    const { cwd, ash } = await setUp()
+    await writeFile(join(cwd, 'package.json'), '{"name":"game"}\n')
+    const result = await ash('install', 'left-pad', 'smoke.hello')
+    expect(result.stdout).toBe(
+      [
+        "Added left-pad ^1.3.0 to smoke.hello's dependencies",
+        'Installed it in the workspace harness.',
+        'Linked @acme/smoke.hello into package.json',
+        'Next: pnpm install, so the app sees the change',
+        '',
+      ].join('\n'),
+    )
   })
 
   it.each([
