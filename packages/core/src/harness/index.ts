@@ -27,9 +27,20 @@ import { AshError } from '../errors.ts'
 import { type Exec, run } from '../exec/index.ts'
 import { exists, isRecord, readJson } from '../files.ts'
 import { loadGraph, pinsOf } from '../graph/index.ts'
-import { bumpVersion, FIRST_BASE, packageName } from '../identity/index.ts'
-import { findLibrary, parseBlockManifest } from '../library/index.ts'
+import {
+  type BlockRef,
+  bumpVersion,
+  FIRST_BASE,
+  packageName,
+} from '../identity/index.ts'
+import {
+  type BlockVersion,
+  findLibrary,
+  parseBlockManifest,
+} from '../library/index.ts'
+import { type PipelineEvent, runPipeline } from '../pipeline/index.ts'
 import type { Registry } from '../publish/index.ts'
+import { selectBlocks } from '../ship/index.ts'
 import type { Universe } from '../universe/index.ts'
 import {
   BLOCKS_DIR,
@@ -64,6 +75,8 @@ export interface DevPackage {
   readonly blockDir: string
   readonly kind: string
   readonly envId: string
+  // The block, as the fast build and test see it.
+  readonly source: BlockVersion
   // The dev package's package.json.
   readonly manifest: Readonly<Record<string, unknown>>
   // Config files from the kind (Kind.dev), by path in the dev package.
@@ -75,8 +88,12 @@ export interface DevPackage {
 export interface HarnessPlan {
   readonly root: string
   readonly packages: readonly DevPackage[]
-  // Reported, never fatal, so the app keeps running while they are fixed.
+  // Reported, never fatal to the harness, so the app keeps running while they
+  // are fixed.
   readonly problems: readonly string[]
+  // Pins a kind doesn't allow (K9): reported too, and the fast build and
+  // test refuse to run while there are any, as ship would.
+  readonly kindProblems: readonly string[]
   // What the app's package.json depends on: package name to link spec.
   readonly links: Readonly<Record<string, string>>
   readonly npmrc: string
@@ -102,6 +119,7 @@ export async function planHarness(
   const { scope } = universe.config
   const root = harnessRoot(workspace)
   const problems: string[] = []
+  const kindProblems: string[] = []
 
   // First every block's own manifest, kind, and env.
   const blocks = new Map<
@@ -111,6 +129,7 @@ export async function planHarness(
       readonly manifest: ReturnType<typeof parseBlockManifest>
       readonly env: Env
       readonly kind: string
+      readonly source: BlockVersion
     }
   >()
   for (const b of await listWorkspaceBlocks(workspace)) {
@@ -139,7 +158,19 @@ export async function planHarness(
         problems.push(`${b.key}: ${kind} blocks have no harness in ${env.id}`)
         continue
       }
-      blocks.set(b.key, { blockDir: b.dir, manifest, env, kind })
+      blocks.set(b.key, {
+        blockDir: b.dir,
+        manifest,
+        env,
+        kind,
+        source: {
+          library,
+          block: b.block,
+          version: manifest.version,
+          dir: b.dir,
+          manifest,
+        },
+      })
     } catch (error) {
       if (!(error instanceof AshError)) throw error
       problems.push(`${b.key}: ${error.message}`)
@@ -160,7 +191,7 @@ export async function planHarness(
 
   const packages: DevPackage[] = []
   for (const [key, block] of blocks) {
-    const { manifest, env, kind, blockDir } = block
+    const { manifest, env, kind, blockDir, source } = block
     const dev = findKind(env, kind).dev!
     const dir = join(root, PACKAGES_DIR, key)
     const fields: Record<string, Record<string, string>> = {
@@ -213,7 +244,7 @@ export async function planHarness(
           pin: label,
           pinnedKind,
         })
-        if (problem) problems.push(problem)
+        if (problem) kindProblems.push(problem)
       }
     }
     const nonEmpty = (field: string) =>
@@ -227,6 +258,7 @@ export async function planHarness(
       blockDir,
       kind,
       envId: env.id,
+      source,
       manifest: {
         name: manifest.name,
         version: manifest.version,
@@ -251,6 +283,7 @@ export async function planHarness(
     root,
     packages,
     problems,
+    kindProblems,
     links: Object.fromEntries(
       packages.map((p) => [p.name, `link:${relative(workspace.root, p.dir)}`]),
     ),
@@ -470,6 +503,105 @@ export async function refreshHarness(
   const app = await linkApp(opts.workspace, plan.links)
   const warnings = await appPeerProblems(opts.workspace, plan, opts.envs)
   return { plan, installed, ...(app && { app }), warnings }
+}
+
+export type HarnessEvent =
+  | { readonly type: 'installed'; readonly plan: HarnessPlan }
+  | { readonly type: 'dev-start'; readonly package: DevPackage }
+  | PipelineEvent
+
+export interface RunHarnessOptions extends PlanHarnessOptions {
+  readonly exec: Exec
+  readonly select?: readonly BlockRef[]
+  readonly steps: 'build' | 'test'
+  readonly onEvent: (event: HarnessEvent) => void
+}
+
+export interface HarnessRun {
+  readonly plan: HarnessPlan
+  // The blocks run, dependencies first.
+  readonly ran: readonly DevPackage[]
+  // One line per block that failed.
+  readonly failures: readonly string[]
+}
+
+// Spec B1, W3: the fast build and test, in the harness. Brings the harness
+// up to date first (never the app's entries; that is `ash init`), refuses
+// to run while a block pins a kind its own kind doesn't allow (K9), then
+// runs each chosen block's dev build or test in its dev package: the named
+// blocks, every workspace block that links one of them, transitively, and
+// with nothing named, every block. Dependencies go first, but nothing
+// depends on another block's output, so a failure doesn't stop the rest.
+export async function runHarness(opts: RunHarnessOptions): Promise<HarnessRun> {
+  const chosen = selectBlocks(
+    await listWorkspaceBlocks(opts.workspace),
+    opts.select,
+    `${opts.steps} works on the workspace's copy`,
+  )
+  const plan = await planHarness(opts)
+  if (plan.kindProblems.length > 0) {
+    throw new AshError(plan.kindProblems.join('\n'))
+  }
+  const { installed } = await writeHarness(plan, opts)
+  if (installed) opts.onEvent({ type: 'installed', plan })
+
+  // The chosen blocks and their dependents in the workspace.
+  const wanted = new Set(chosen.map((b) => b.key))
+  for (let grew = true; grew;) {
+    grew = false
+    for (const p of plan.packages) {
+      if (!wanted.has(p.key) && p.linked.some((key) => wanted.has(key))) {
+        wanted.add(p.key)
+        grew = true
+      }
+    }
+  }
+  const ran = dependenciesFirst(plan.packages.filter((p) => wanted.has(p.key)))
+  const failures: string[] = []
+  for (const p of ran) {
+    opts.onEvent({ type: 'dev-start', package: p })
+    const dev = findKind(findEnv(opts.envs, p.envId), p.kind).dev!
+    try {
+      await runPipeline(
+        opts.steps === 'test' ? dev.test : dev.build,
+        {
+          block: p.source,
+          envId: p.envId,
+          workDir: p.dir,
+          registries: opts.universe.config.registries,
+          exec: opts.exec,
+        },
+        opts.onEvent,
+      )
+    } catch (error) {
+      if (!(error instanceof AshError)) throw error
+      failures.push(error.message)
+    }
+  }
+  return { plan, ran, failures }
+}
+
+// Dev packages ordered so each comes after the ones it links; by key
+// otherwise. A cycle is left in key order: the fast run doesn't need it
+// resolved, and ship refuses it.
+function dependenciesFirst(packages: readonly DevPackage[]): DevPackage[] {
+  const byKey = new Map(packages.map((p) => [p.key, p]))
+  const done = new Set<string>()
+  const order: DevPackage[] = []
+  const visit = (p: DevPackage, path: Set<string>) => {
+    if (done.has(p.key) || path.has(p.key)) return
+    path.add(p.key)
+    for (const key of [...p.linked].sort()) {
+      const dep = byKey.get(key)
+      if (dep) visit(dep, path)
+    }
+    done.add(p.key)
+    order.push(p)
+  }
+  for (const p of [...packages].sort((a, b) => a.key.localeCompare(b.key))) {
+    visit(p, new Set())
+  }
+  return order
 }
 
 // What decides the install: each dev package's manifest, and the registries.

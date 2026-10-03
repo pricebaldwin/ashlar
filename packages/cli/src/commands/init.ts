@@ -64,7 +64,9 @@ function report(ctx: AshContext, harness: RefreshedHarness): void {
       `Harness: ${n} block${n === 1 ? '' : 's'} in .ashlar/harness/, ${installed ? 'installed' : 'up to date'}`,
     )
   }
-  for (const problem of plan.problems) write(ctx, `  problem: ${problem}`)
+  for (const problem of [...plan.kindProblems, ...plan.problems]) {
+    write(ctx, `  problem: ${problem}`)
+  }
   for (const name of app?.added ?? []) {
     write(ctx, `Linked ${name} into package.json`)
   }

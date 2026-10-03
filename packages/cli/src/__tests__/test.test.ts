@@ -10,6 +10,7 @@ import {
   testEnv,
   writeVersion,
 } from '@ashlar/core/testing'
+import { ENV_DEFAULT_ID } from '@ashlar/env-default'
 import { describe, expect, it } from 'vitest'
 import { runAsh } from '../test-context.ts'
 
@@ -133,20 +134,70 @@ describe('ash build --isolated', () => {
   })
 })
 
-describe('without --isolated', () => {
-  it.each([
-    [
-      'test',
-      'ash test: the fast test needs the workspace harness, not built yet. ash test --isolated tests what ship would.',
-    ],
-    [
-      'build',
-      'ash build: the fast build needs the workspace harness, not built yet. ash build --isolated builds what ship would.',
-    ],
-  ])('ash %s points to --isolated', async (command, message) => {
+describe('ash test, in place', () => {
+  it('tests each block in the workspace harness', async () => {
     const { ash } = await setUp()
-    const result = await ash(command)
+    const result = await ash('test')
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toBe(
+      [
+        'Installed the workspace harness in .ashlar/harness/',
+        `Testing @acme/smoke.hello (node, ${TEST_ENV_ID})`,
+        '  test',
+        'Tested 1 block in place. ash test --isolated tests what ship would make.',
+        '',
+      ].join('\n'),
+    )
+    // The harness is up to date now, so it isn't installed again.
+    expect((await ash('build')).stdout).toBe(
+      [
+        `Checking @acme/smoke.hello (node, ${TEST_ENV_ID})`,
+        '  build',
+        'Type-checked 1 block in place. ash build --isolated builds what ship would make.',
+        '',
+      ].join('\n'),
+    )
+  }, 120_000)
+
+  it('fails naming each block that failed', async () => {
+    const { opts } = await setUp()
+    const result = await runAsh(['test'], {
+      ...opts,
+      envs: [
+        testEnv({
+          fail: (step) => (step === 'test' ? '2 tests failed' : undefined),
+        }),
+      ],
+    })
     expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain(message)
-  })
+    expect(result.stderr).toContain(
+      '1 of 1 block failed:\n- @acme/smoke.hello@1.0.0: test failed: 2 tests failed',
+    )
+  }, 120_000)
+})
+
+// The real tools: env-default's toolchain, installed by pnpm in the harness.
+describe('ash test and build in place, with the default env', () => {
+  it('passes a new block and fails what ship would refuse', async () => {
+    const universe = await makeUniverse({
+      scope: '@acme',
+      env: ENV_DEFAULT_ID,
+      libraries: ['game'],
+    })
+    const configDir = await tempDir()
+    await updateUserConfig(configDir, { universe: universe.root })
+    const cwd = await tempDir()
+    const ash = (...argv: string[]) => runAsh(argv, { cwd, configDir })
+    await ash('init')
+    await ash('create', 'shared', 'game.rules')
+    const passed = await ash('test')
+    expect(passed.stderr).toBe('')
+    expect(passed.stdout).toContain('Tested 1 block in place.')
+
+    const index = join(cwd, 'blocks', 'game', 'rules', 'src', 'index.ts')
+    await writeFile(index, `${await readFile(index, 'utf8')}console.log(1)\n`)
+    const failed = await ash('build')
+    expect(failed.exitCode).toBe(1)
+    expect(failed.stderr).toContain("error TS2584: Cannot find name 'console'")
+  }, 300_000)
 })

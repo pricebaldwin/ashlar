@@ -3,10 +3,12 @@
 // in whether they run the kind's tests. Not a command module itself.
 
 import {
+  AshError,
   type PlannedBlock,
   parseBlockRef,
   resolveUniverse,
   resolveWorkspace,
+  runHarness,
   type ShipPlan,
   universeRegistry,
   verifyShip,
@@ -66,20 +68,80 @@ export function describeVerifyStart(item: PlannedBlock): string {
   return `Verifying ${item.label} (${item.kind}, ${item.envId})${from}${pins}${env}`
 }
 
-// Spec B1, B3: `ash test` and `ash build`. With --isolated they verify what
-// ship would make, in isolation, and write nothing. Without it they are the
-// fast run in the workspace harness (W3), which does not exist yet.
+// Spec B1, B3: `ash test` and `ash build`. Without --isolated, the fast run
+// in the workspace harness (W3): each block's source checked or tested in
+// place. With it, what ship would make, in isolation, writing nothing.
 export function runVerify(
   ctx: AshContext,
   steps: 'build' | 'test',
   isolated: boolean,
   blocks: readonly string[],
-): Promise<void | Error> | Error {
-  if (!isolated) {
-    return new Error(
-      `ash ${steps}: the fast ${steps} needs the workspace harness, not built yet. ash ${steps} --isolated ${steps === 'test' ? 'tests' : 'builds'} what ship would.`,
+): Promise<void | Error> {
+  return isolated
+    ? runIsolated(ctx, steps, blocks)
+    : runFast(ctx, steps, blocks)
+}
+
+function runFast(
+  ctx: AshContext,
+  steps: 'build' | 'test',
+  blocks: readonly string[],
+): Promise<void | Error> {
+  return expected(async () => {
+    const universe = await resolveUniverse({
+      cwd: ctx.cwd,
+      configDir: ctx.configDir,
+    })
+    const workspace = await resolveWorkspace({ cwd: ctx.cwd, universe })
+    const select = blocks.map((b) => parseBlockRef(b, universe.config.scope))
+    const { plan, ran, failures } = await runHarness({
+      workspace,
+      universe,
+      envs: ctx.envs,
+      registry: universeRegistry(universe, ctx.exec),
+      exec: ctx.exec,
+      select,
+      steps,
+      onEvent: (event) => {
+        if (event.type === 'installed') {
+          write(ctx, 'Installed the workspace harness in .ashlar/harness/')
+        } else if (event.type === 'dev-start') {
+          const p = event.package
+          write(
+            ctx,
+            `${steps === 'test' ? 'Testing' : 'Checking'} ${p.name} (${p.kind}, ${p.envId})`,
+          )
+        } else {
+          writeTaskEvent(ctx, event)
+        }
+      },
+    })
+    for (const problem of plan.problems) write(ctx, `  problem: ${problem}`)
+    if (ran.length === 0) {
+      write(
+        ctx,
+        `Nothing to ${steps}: this workspace has no blocks yet. Start one with \`ash create\`.`,
+      )
+      return
+    }
+    const count = `${ran.length} block${ran.length === 1 ? '' : 's'}`
+    if (failures.length > 0) {
+      throw new AshError(
+        `${failures.length} of ${count} failed:\n${failures.map((f) => `- ${f}`).join('\n')}`,
+      )
+    }
+    write(
+      ctx,
+      `${steps === 'test' ? 'Tested' : 'Type-checked'} ${count} in place. ash ${steps} --isolated ${steps === 'test' ? 'tests' : 'builds'} what ship would make.`,
     )
-  }
+  })
+}
+
+function runIsolated(
+  ctx: AshContext,
+  steps: 'build' | 'test',
+  blocks: readonly string[],
+): Promise<void | Error> {
   return expected(async () => {
     const universe = await resolveUniverse({
       cwd: ctx.cwd,

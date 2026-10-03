@@ -6,9 +6,10 @@ interface BuildFlags {
   readonly isolated?: boolean
 }
 
-// Spec B1, B2. With --isolated, builds what ship would make, installing only
-// declared dependencies, and writes nothing. The fast build in the workspace
-// harness waits for W3.
+// Spec B1, B2, W3. Type-checks each block's source in place in the workspace
+// harness, with the blocks that depend on it. With --isolated, builds what
+// ship would make instead, installing only declared dependencies, and writes
+// nothing.
 export const buildBlocksCommand = buildCommand({
   func(this: AshContext, flags: BuildFlags, ...blocks: string[]) {
     return runVerify(this, 'build', flags.isolated ?? false, blocks)

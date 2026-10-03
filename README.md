@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, `ash graph`, and `ash test --isolated` and `ash build --isolated` work. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, `ash graph`, `ash test`, and `ash build` work. Every other command parses its arguments and exits with `not implemented yet`.
 
 ## Getting started from a fresh clone
 
@@ -96,12 +96,16 @@ A new version of a block replaces the one before it for everything that depends 
 ### Check a change before shipping it
 
 ```
-ash test --isolated             # every changed block, as ship would make it
-ash test --isolated smoke.hello # one block, and the blocks that depend on it
+ash test                        # every block's tests, in place: fast
+ash test smoke.hello            # one block, and the blocks in this workspace that use it
+ash build                       # type-check every block, in place
+ash test --isolated             # every changed block, exactly as ship would make it
 ash build --isolated            # the same, building without testing
 ```
 
-`ash test --isolated` does everything `ash ship` does up to the commit: it merges your changes onto the newest versions, gives the blocks that depend on them new versions, and builds and tests each one in isolation, dependencies first. Then it stops. Nothing is committed, published, or written to your workspace, so you can run it as often as you like; a passing `ash ship`, by contrast, makes a version for good. It works from your local copy of the universe without pulling, so `ash ship` may still find more to merge. A merge that conflicts fails without writing markers; `ash update` brings it into your workspace to resolve. Plain `ash test` and `ash build`, without `--isolated`, will be the fast run in your workspace; for now they say so and exit.
+Plain `ash test` and `ash build` run in your workspace's harness (see "Use blocks in an app" below), installing it first when needed: each block's tests, or a type check with its kind's compiler settings, against its source in place. They are quick enough to run as you work, they run every block even when one fails, and they refuse to run while a block pins a kind its own kind may not.
+
+`ash test --isolated` does everything `ash ship` does up to the commit: it merges your changes onto the newest versions, gives the blocks that depend on them new versions, and builds and tests each one in isolation, dependencies first. Then it stops. Nothing is committed, published, or written to your workspace, so you can run it as often as you like; a passing `ash ship`, by contrast, makes a version for good. It works from your local copy of the universe without pulling, so `ash ship` may still find more to merge. A merge that conflicts fails without writing markers; `ash update` brings it into your workspace to resolve.
 
 ### Work on a block that has shipped
 

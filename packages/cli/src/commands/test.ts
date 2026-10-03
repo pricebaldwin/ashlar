@@ -6,9 +6,10 @@ interface TestFlags {
   readonly isolated?: boolean
 }
 
-// Spec U1, B1, B3. With --isolated, builds and tests what ship would make,
-// merges and dependents included, and writes nothing. The fast test in the
-// workspace harness waits for W3.
+// Spec U1, B1, B3, W3. Tests each block's source in place in the workspace
+// harness, with the blocks that depend on it. With --isolated, builds and
+// tests what ship would make instead, merges and dependents included, and
+// writes nothing.
 export const testCommand = buildCommand({
   func(this: AshContext, flags: TestFlags, ...blocks: string[]) {
     return runVerify(this, 'test', flags.isolated ?? false, blocks)

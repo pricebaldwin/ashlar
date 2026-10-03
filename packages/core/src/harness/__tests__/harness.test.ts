@@ -1,5 +1,6 @@
 import {
   mkdir,
+  readdir,
   readFile,
   readlink,
   realpath,
@@ -9,6 +10,7 @@ import {
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Env, Kind } from '../../env/index.ts'
+import type { BlockRef } from '../../identity/index.ts'
 import { type Exec, realExec } from '../../exec/index.ts'
 import { writeJson } from '../../files.ts'
 import {
@@ -36,6 +38,7 @@ import {
   harnessRoot,
   linkApp,
   planHarness,
+  runHarness,
   writeHarness,
 } from '../index.ts'
 
@@ -185,7 +188,8 @@ describe('planHarness', () => {
       dependencies: { '@acme/game.server': '0.0.1' },
     })
     const plan = await planHarness({ ...s, registry: fakeRegistry({}) })
-    expect(plan.problems).toEqual([
+    expect(plan.problems).toEqual([])
+    expect(plan.kindProblems).toEqual([
       'game.board (react-client) pins @acme/game.server@0.0.1, a node block. react-client blocks may pin only react-client and shared blocks (@ashlar/env-test@1.0.0). Move what both need into a shared block.',
     ])
     expect(
@@ -412,5 +416,91 @@ describe('appPeerProblems', () => {
     ])
     await writeJson(file, { dependencies: { react: '19.3.0' } })
     expect(await appPeerProblems(s.workspace, plan, envs)).toEqual([])
+  })
+})
+
+describe('runHarness', () => {
+  // pnpm, faked: makes node_modules for whatever dev packages exist.
+  const installs: Exec = async (command, args, opts) => {
+    if (command !== 'pnpm') return realExec(command, args, opts)
+    await mkdir(join(opts.cwd, 'node_modules'), { recursive: true })
+    for (const entry of await readdir(join(opts.cwd, 'packages'))) {
+      await mkdir(join(opts.cwd, 'packages', entry, 'node_modules'), {
+        recursive: true,
+      })
+    }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+
+  async function game(fail?: string) {
+    const seen: string[] = []
+    const s = {
+      ...(await setUp()),
+      envs: [
+        testEnv({
+          seen,
+          fail: (_step, label) => (label === fail ? '1 failed' : undefined),
+        }),
+      ],
+    }
+    await block(s, 'rules', 'node')
+    await block(s, 'server', 'node', {
+      dependencies: { '@acme/game.rules': '0.0.1' },
+    })
+    await block(s, 'other', 'node')
+    const run = (select: BlockRef[] = []) =>
+      runHarness({
+        ...s,
+        registry: fakeRegistry({}),
+        exec: installs,
+        select,
+        steps: 'test',
+        onEvent: () => {},
+      })
+    return { seen, run }
+  }
+
+  it('runs the named blocks and the ones that link them, dependencies first', async () => {
+    const { seen, run } = await game()
+    const result = await run([
+      { type: 'block', library: 'game', block: 'rules' },
+    ])
+    expect(result.ran.map((p) => p.key)).toEqual(['game.rules', 'game.server'])
+    expect(seen).toEqual([
+      'dev test @acme/game.rules@0.0.0',
+      'dev test @acme/game.server@0.0.0',
+    ])
+    expect(result.failures).toEqual([])
+  })
+
+  it('runs every block with none named, and collects each failure', async () => {
+    const { seen, run } = await game('@acme/game.rules@0.0.0')
+    const result = await run()
+    expect(result.ran.map((p) => p.key)).toEqual([
+      'game.other',
+      'game.rules',
+      'game.server',
+    ])
+    expect(seen).toHaveLength(3)
+    expect(result.failures).toEqual([
+      '@acme/game.rules@0.0.0: test failed: 1 failed',
+    ])
+  })
+
+  it('refuses to run while a block pins a kind it may not', async () => {
+    const s = await setUp()
+    await block(s, 'server', 'node')
+    await block(s, 'board', 'react-client', {
+      dependencies: { '@acme/game.server': '0.0.1' },
+    })
+    await expect(
+      runHarness({
+        ...s,
+        registry: fakeRegistry({}),
+        exec: installs,
+        steps: 'test',
+        onEvent: () => {},
+      }),
+    ).rejects.toThrow('game.board (react-client) pins @acme/game.server@0.0.1')
   })
 })
