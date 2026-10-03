@@ -1,0 +1,343 @@
+import {
+  mkdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import type { Env, Kind } from '../../env/index.ts'
+import { type Exec, realExec } from '../../exec/index.ts'
+import { writeJson } from '../../files.ts'
+import {
+  copyBlockFiles,
+  listBlockFiles,
+  sameBlockFiles,
+} from '../../library/index.ts'
+import {
+  fakeRegistry,
+  makeUniverse,
+  TEST_ENV_ID,
+  tempDir,
+  testEnv,
+  writeVersion,
+} from '../../testing.ts'
+import type { Universe } from '../../universe/index.ts'
+import {
+  addBlocks,
+  createBlock,
+  initWorkspace,
+  type Workspace,
+} from '../../workspace/index.ts'
+import { harnessRoot, planHarness, writeHarness } from '../index.ts'
+
+// testEnv's node kind as three kinds with env-default's rules, each with a
+// toolchain and an editor tsconfig, so what the harness merges shows.
+function harnessEnv(): Env {
+  const node = testEnv().kinds.node!
+  const kind = (mayPin: string[], tool: string): Kind => ({
+    ...node,
+    mayPin,
+    dev: {
+      ...node.dev!,
+      toolchain: { [tool]: '1.0.0' },
+      files: ({ blockDir }) => ({
+        'tsconfig.json': `{"include":["${blockDir}/src"]}\n`,
+        'vitest.config.mjs': '// config\n',
+      }),
+    },
+  })
+  return {
+    id: TEST_ENV_ID,
+    kinds: {
+      node: kind(['node', 'shared'], 'node-tool'),
+      shared: kind(['shared'], 'shared-tool'),
+      'react-client': kind(['react-client', 'shared'], 'react-tool'),
+    },
+  }
+}
+
+async function setUp() {
+  const universe = await makeUniverse({ scope: '@acme', libraries: ['game'] })
+  const { workspace } = await initWorkspace({ dir: await tempDir(), universe })
+  const envs = [harnessEnv()]
+  return { universe, workspace, envs }
+}
+
+// A new workspace block of `kind`, with these fields in its package.json.
+async function block(
+  s: { universe: Universe; workspace: Workspace; envs: Env[] },
+  name: string,
+  kind: string,
+  fields: Record<string, unknown> = {},
+) {
+  const { dir } = await createBlock({
+    ...s,
+    template: kind,
+    library: 'game',
+    block: name,
+  })
+  const file = join(dir, 'package.json')
+  const manifest = JSON.parse(await readFile(file, 'utf8'))
+  await writeJson(file, { ...manifest, ...fields, ashlar: { kind } })
+  return dir
+}
+
+// pnpm, faked: records each install and makes the node_modules it would.
+function fakePnpm(plan: { packages: readonly { dir: string }[] }) {
+  const calls: string[] = []
+  const exec: Exec = async (command, args, opts) => {
+    if (command !== 'pnpm') return realExec(command, args, opts)
+    calls.push(`${args.join(' ')} in ${opts.cwd}`)
+    await mkdir(join(opts.cwd, 'node_modules'), { recursive: true })
+    for (const p of plan.packages) {
+      await mkdir(join(p.dir, 'node_modules'), { recursive: true })
+    }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  return { exec, calls }
+}
+
+describe('planHarness', () => {
+  it('links the pins the isolated build would install from this workspace, and installs the rest', async () => {
+    const s = await setUp()
+    const { universe } = s
+    await writeVersion(universe, 'game', 'base', '1.0.0')
+    await writeVersion(universe, 'game', 'lib', '1.0.0')
+    await writeVersion(universe, 'game', 'lib', '2.0.0')
+    await writeVersion(universe, 'game', 'unpub', '1.0.0')
+    const added = await addBlocks({
+      workspace: s.workspace,
+      universe,
+      ref: { type: 'block', library: 'game', block: 'lib' },
+    })
+    const workspace = added.workspace
+    const t = { ...s, workspace }
+    await block(t, 'rules', 'node')
+    await block(t, 'server', 'node', {
+      dependencies: {
+        'left-pad': '1.3.0',
+        '@acme/game.rules': '0.0.1',
+        '@acme/game.lib': '2.0.0',
+        '@acme/game.base': '1.0.0',
+      },
+      devDependencies: { '@acme/game.unpub': '1.0.0' },
+    })
+    await block(t, 'other', 'node', {
+      dependencies: { '@acme/game.lib': '1.0.0' },
+    })
+
+    const plan = await planHarness({
+      workspace,
+      universe,
+      envs: s.envs,
+      registry: fakeRegistry({
+        '@acme/game.base': ['1.0.0'],
+        '@acme/game.lib': ['1.0.0', '2.0.0'],
+      }),
+    })
+    const server = plan.packages.find((p) => p.key === 'game.server')!
+    expect(server.manifest).toEqual({
+      name: '@acme/game.server',
+      version: '0.0.0',
+      private: true,
+      type: 'module',
+      exports: { '.': './src/index.ts' },
+      dependencies: {
+        '@acme/game.base': '1.0.0',
+        '@acme/game.lib': 'workspace:*',
+        '@acme/game.rules': 'workspace:*',
+        'left-pad': '1.3.0',
+      },
+      devDependencies: { 'node-tool': '1.0.0' },
+    })
+    expect(server.linked).toEqual(['game.rules', 'game.lib'])
+    expect(server.files['tsconfig.json']).toBe(
+      '{"include":["../../../../blocks/game/server/src"]}\n',
+    )
+    // A workspace block pinned at another version than its base installs.
+    const other = plan.packages.find((p) => p.key === 'game.other')!
+    expect(other.manifest.dependencies).toEqual({ '@acme/game.lib': '1.0.0' })
+    expect(plan.problems).toEqual([
+      'game.server pins @acme/game.unpub@1.0.0, which http://fake.invalid/ does not have yet, so the harness leaves it out until `ash publish`',
+    ])
+    expect(plan.links).toEqual({
+      '@acme/game.lib': 'link:.ashlar/harness/packages/game.lib',
+      '@acme/game.other': 'link:.ashlar/harness/packages/game.other',
+      '@acme/game.rules': 'link:.ashlar/harness/packages/game.rules',
+      '@acme/game.server': 'link:.ashlar/harness/packages/game.server',
+    })
+    expect(plan.npmrc).toBe('@acme:registry=http://registry.invalid/\n')
+  })
+
+  it('reports a pin its kind does not allow without leaving it out', async () => {
+    const s = await setUp()
+    await block(s, 'server', 'node')
+    await block(s, 'board', 'react-client', {
+      dependencies: { '@acme/game.server': '0.0.1' },
+    })
+    const plan = await planHarness({ ...s, registry: fakeRegistry({}) })
+    expect(plan.problems).toEqual([
+      'game.board (react-client) pins @acme/game.server@0.0.1, a node block. react-client blocks may pin only react-client and shared blocks (@ashlar/env-test@1.0.0). Move what both need into a shared block.',
+    ])
+    expect(
+      plan.packages.find((p) => p.key === 'game.board')!.manifest.dependencies,
+    ).toEqual({ '@acme/game.server': 'workspace:*' })
+  })
+
+  it('reports a block whose kind has no harness, and a broken manifest', async () => {
+    const s = await setUp()
+    const node = testEnv().kinds.node!
+    const { dev: _dev, ...noDev } = node
+    const envs = [{ id: TEST_ENV_ID, kinds: { node: noDev, shared: node } }]
+    await createBlock({
+      ...s,
+      envs,
+      template: 'node',
+      library: 'game',
+      block: 'old',
+    })
+    const broken = await block({ ...s, envs }, 'broken', 'shared')
+    await writeFile(join(broken, 'package.json'), '{"name": "@acme/wrong"}')
+    const plan = await planHarness({ ...s, envs, registry: fakeRegistry({}) })
+    expect(plan.packages).toEqual([])
+    expect(plan.problems).toEqual([
+      expect.stringContaining('game.broken: '),
+      `game.old: node blocks have no harness in ${TEST_ENV_ID}`,
+    ])
+  })
+
+  it('refuses a block with its own node_modules directory', async () => {
+    const s = await setUp()
+    const dir = await block(s, 'rules', 'shared')
+    await mkdir(join(dir, 'node_modules'))
+    await expect(
+      planHarness({ ...s, registry: fakeRegistry({}) }),
+    ).rejects.toThrow('is a directory, where the harness keeps a link')
+  })
+})
+
+describe('writeHarness', () => {
+  it('writes the harness, links each block both ways, and installs once', async () => {
+    const s = await setUp()
+    const rules = await block(s, 'rules', 'shared')
+    await block(s, 'server', 'node', {
+      dependencies: { '@acme/game.rules': '0.0.1' },
+    })
+    const plan = await planHarness({ ...s, registry: fakeRegistry({}) })
+    const pnpm = fakePnpm(plan)
+    expect(await writeHarness(plan, { ...s, exec: pnpm.exec })).toEqual({
+      installed: true,
+    })
+    const root = harnessRoot(s.workspace)
+    expect(pnpm.calls).toEqual([
+      `install --ignore-scripts --config.confirm-modules-purge=false in ${root}`,
+    ])
+
+    const dev = join(root, 'packages', 'game.rules')
+    expect(await realpath(join(dev, 'src'))).toBe(
+      await realpath(join(rules, 'src')),
+    )
+    expect(await readlink(join(rules, 'node_modules'))).toBe(
+      '../../../.ashlar/harness/packages/game.rules/node_modules',
+    )
+    expect(
+      JSON.parse(await readFile(join(dev, 'package.json'), 'utf8')).name,
+    ).toBe('@acme/game.rules')
+    expect(await readFile(join(dev, 'vitest.config.mjs'), 'utf8')).toBe(
+      '// config\n',
+    )
+    const read = (path: string) =>
+      readFile(join(s.workspace.root, path), 'utf8')
+    expect(await read('.ashlar/.gitignore')).toBe('harness/\n')
+    expect(await read('blocks/.gitignore')).toBe(
+      'node_modules\ntsconfig.json\n',
+    )
+    expect(JSON.parse(await read('blocks/tsconfig.json'))).toEqual({
+      files: [],
+      references: [
+        { path: '../.ashlar/harness/packages/game.rules/tsconfig.json' },
+        { path: '../.ashlar/harness/packages/game.server/tsconfig.json' },
+      ],
+    })
+    expect(await read('.ashlar/harness/pnpm-workspace.yaml')).toBe(
+      'packages:\n  - packages/*\nnodeLinker: isolated\n',
+    )
+
+    // The link is not a block file, so the block is unchanged.
+    expect(await listBlockFiles(rules)).toEqual([
+      'package.json',
+      'src/__tests__/index.test.ts',
+      'src/index.ts',
+    ])
+    const copy = join(await tempDir(), 'rules')
+    await copyBlockFiles(rules, copy)
+    expect(await sameBlockFiles(rules, copy)).toBe(true)
+
+    // Nothing changed, so nothing installs.
+    const again = await planHarness({ ...s, registry: fakeRegistry({}) })
+    expect(await writeHarness(again, { ...s, exec: pnpm.exec })).toEqual({
+      installed: false,
+    })
+    expect(pnpm.calls).toHaveLength(1)
+  })
+
+  it('installs again when what decides the install changes, and drops a removed block', async () => {
+    const s = await setUp()
+    await block(s, 'rules', 'shared')
+    const server = await block(s, 'server', 'node')
+    const first = await planHarness({ ...s, registry: fakeRegistry({}) })
+    const pnpm = fakePnpm(first)
+    await writeHarness(first, { ...s, exec: pnpm.exec })
+
+    await rm(server, { recursive: true })
+    const rules = join(
+      s.workspace.root,
+      'blocks',
+      'game',
+      'rules',
+      'package.json',
+    )
+    const manifest = JSON.parse(await readFile(rules, 'utf8'))
+    await writeJson(rules, {
+      ...manifest,
+      dependencies: { 'left-pad': '1.3.0' },
+    })
+    const second = await planHarness({ ...s, registry: fakeRegistry({}) })
+    expect(
+      await writeHarness(second, { ...s, exec: fakePnpm(second).exec }),
+    ).toEqual({ installed: true })
+    await expect(
+      readFile(
+        join(
+          harnessRoot(s.workspace),
+          'packages',
+          'game.server',
+          'package.json',
+        ),
+      ),
+    ).rejects.toThrow()
+  })
+
+  it('installs for real with pnpm, linking one block into another', async () => {
+    // testEnv installs no tools, so this needs no network.
+    const s = { ...(await setUp()), envs: [testEnv()] }
+    const rules = await block(s, 'rules', 'node')
+    const server = await block(s, 'server', 'node', {
+      dependencies: { '@acme/game.rules': '0.0.1' },
+    })
+    const plan = await planHarness({ ...s, registry: fakeRegistry({}) })
+    expect(await writeHarness(plan, { ...s, exec: realExec })).toEqual({
+      installed: true,
+    })
+    // From the server block's own directory, the rules package is the
+    // rules block's source.
+    expect(
+      await realpath(
+        join(server, 'node_modules', '@acme', 'game.rules', 'src', 'index.ts'),
+      ),
+    ).toBe(await realpath(join(rules, 'src', 'index.ts')))
+  }, 120_000)
+})
