@@ -43,19 +43,20 @@ export const TEST_ENV_ID = '@ashlar/env-test@1.0.0'
 export type TestStep = 'build' | 'test'
 
 // An env whose `node` kind runs no tools, so ship and create can be tested
-// without installs. Each step records "<step> <label>" in `seen`, and `fail`
-// can make a step fail by returning a reason.
+// without installs. Each step records "<step> <label>" in `seen`, its fast
+// dev steps "dev <step> <label>", and `fail` can make a step fail by
+// returning a reason.
 export function testEnv(
   opts: {
     readonly seen?: string[]
     readonly fail?: (step: TestStep, label: string) => string | undefined
   } = {},
 ): Env {
-  const step = (name: TestStep): Task => ({
+  const step = (name: TestStep, prefix = ''): Task => ({
     name,
     async run(ctx) {
       const label = versionLabel(ctx.block)
-      opts.seen?.push(`${name} ${label}`)
+      opts.seen?.push(`${prefix}${name} ${label}`)
       const reason = opts.fail?.(name, label)
       if (reason) throw new AshError(reason)
     },
@@ -71,6 +72,15 @@ export function testEnv(
           'src/index.ts': `export const name = '${name}'\n`,
           'src/__tests__/index.test.ts': `// tests ${name}\n`,
         }),
+        dev: {
+          toolchain: {},
+          peers: {},
+          files: ({ blockDir }) => ({
+            'dev.json': `{"block":"${blockDir}"}\n`,
+          }),
+          build: [step('build', 'dev ')],
+          test: [step('test', 'dev ')],
+        },
       },
     },
   }

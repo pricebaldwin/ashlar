@@ -31,6 +31,32 @@ export interface Kind {
   // The source files `ash create` writes for a new block, by path relative to
   // the block. Core writes the block's package.json itself.
   template(ctx: TemplateContext): Readonly<Record<string, string>>
+  // How a block of this kind is worked on in a workspace harness (W3).
+  // Undefined when the kind offers no fast build or test.
+  readonly dev?: KindDev
+}
+
+export interface DevContext {
+  // The block's directory relative to its dev package's, like
+  // "../../../../blocks/game/rules".
+  readonly blockDir: string
+}
+
+// Spec W3, B1. What the harness gives a block of a kind: the tools installed
+// beside it, the config files written for it, and the fast build and test,
+// which run with its dev package as the work dir. None of it is build output,
+// so a kind can gain it within an env version (E8).
+export interface KindDev {
+  // Exact versions, installed as devDependencies: the same tools the
+  // isolated build installs.
+  readonly toolchain: Readonly<Record<string, string>>
+  // What the env provides to every block of the kind, which a block may not
+  // declare itself (D2), like react for react-client.
+  readonly peers: Readonly<Record<string, string>>
+  // Config files for the dev package, by path relative to it.
+  files(ctx: DevContext): Readonly<Record<string, string>>
+  readonly build: readonly Task[]
+  readonly test: readonly Task[]
 }
 
 export interface Env {

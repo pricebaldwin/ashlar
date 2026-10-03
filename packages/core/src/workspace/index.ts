@@ -314,11 +314,13 @@ export async function createBlock(
       }
     }
     // Written last, so a template can't replace it. Ship assigns the
-    // version; this one only stands in until then.
+    // version; this one only stands in until then. ESM, so the block's
+    // source is ESM wherever it is imported from, as it is when built (K5).
     await mkdir(dir, { recursive: true })
     await writeJson(join(dir, 'package.json'), {
       name,
       version: FIRST_BASE,
+      type: 'module',
       ...fields,
       ashlar: { kind },
     })

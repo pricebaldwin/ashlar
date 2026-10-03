@@ -101,6 +101,7 @@ describe('runShip', () => {
     expect(JSON.parse(shipped)).toEqual({
       name: '@acme/smoke.hello',
       version: '0.0.1',
+      type: 'module',
       ashlar: { kind: 'node', builtWith: TEST_ENV_ID },
     })
 

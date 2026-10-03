@@ -8,6 +8,7 @@ import {
   AshError,
   type BlockManifest,
   type Kind,
+  type KindDev,
   run,
   type Task,
 } from '@ashlar/core'
@@ -120,15 +121,18 @@ export function tsKind(opts: TsKindOptions): Kind {
 
   // Spec U1, B3: a block has tests, and they pass before it ships. A block
   // with none fails rather than shipping untested.
+  const needsTests = async (src: string) => {
+    if ((await findFiles(src, opts.testSuffixes)).length === 0) {
+      throw new AshError(
+        `${block} needs at least one test, named ${testGlobs.join(' or ')}`,
+      )
+    }
+  }
+
   const test: Task = {
     name: 'test',
     async run(ctx) {
-      const src = join(ctx.workDir, 'src')
-      if ((await findFiles(src, opts.testSuffixes)).length === 0) {
-        throw new AshError(
-          `${block} needs at least one test, named ${testGlobs.join(' or ')}`,
-        )
-      }
+      await needsTests(join(ctx.workDir, 'src'))
       for (const [path, text] of Object.entries(opts.testConfig)) {
         await writeFile(join(ctx.workDir, path), text)
       }
@@ -167,13 +171,101 @@ export function tsKind(opts: TsKindOptions): Kind {
     },
   }
 
+  // Spec W3, B1: the fast build and test in a workspace harness. The same
+  // compile options, checked without emitting, over the block's own source,
+  // which its dev package reaches by a relative path; and the tests' config
+  // exactly as the isolated test writes it, wrapped to move its root to the
+  // block and to find its setup files from the dev package.
+  const {
+    rootDir: _rootDir,
+    outDir: _outDir,
+    declaration: _declaration,
+    ...checked
+  } = opts.compilerOptions
+  const devOptions = {
+    ...checked,
+    noEmit: true,
+    allowImportingTsExtensions: true,
+  }
+  const { 'vitest.config.mjs': vitestConfig, ...testFiles } = opts.testConfig
+  const dev: KindDev = {
+    toolchain: opts.toolchain,
+    peers: opts.peers ?? {},
+    files: ({ blockDir }) => ({
+      // For the editor: the tests too, and composite, so a solution file
+      // can reference it.
+      'tsconfig.json': json({
+        compilerOptions: { ...devOptions, composite: true },
+        include: [`${blockDir}/src`],
+      }),
+      'tsconfig.build.json': json({
+        compilerOptions: devOptions,
+        include: [`${blockDir}/src`],
+        exclude: [
+          `${blockDir}/src/**/__tests__`,
+          ...testGlobs.map((glob) => `${blockDir}/${glob}`),
+        ],
+      }),
+      'vitest.base.mjs': vitestConfig!,
+      ...testFiles,
+      'vitest.config.mjs': `import { fileURLToPath } from 'node:url'
+import base from './vitest.base.mjs'
+
+const here = (path) => fileURLToPath(new URL(path, import.meta.url))
+
+export default {
+  ...base,
+  root: here('${blockDir}/'),
+  test: {
+    ...base.test,
+    ...(base.test?.setupFiles && {
+      setupFiles: base.test.setupFiles.map(here),
+    }),
+  },
+}
+`,
+    }),
+    build: [
+      {
+        name: 'compile',
+        async run(ctx) {
+          await run(
+            ctx.exec,
+            join(ctx.workDir, 'node_modules', '.bin', 'tsc'),
+            ['-p', 'tsconfig.build.json'],
+            { cwd: ctx.workDir },
+          )
+        },
+      },
+    ],
+    test: [
+      {
+        name: 'test',
+        async run(ctx) {
+          await needsTests(join(ctx.workDir, 'src'))
+          await run(
+            ctx.exec,
+            join(ctx.workDir, 'node_modules', '.bin', 'vitest'),
+            ['run', '--config', 'vitest.config.mjs'],
+            { cwd: ctx.workDir },
+          )
+        },
+      },
+    ],
+  }
+
   return {
     description: opts.description,
     build: [install, compile, manifest],
     test: [test],
     ...(opts.mayPin && { mayPin: opts.mayPin }),
     template: opts.template,
+    dev,
   }
+}
+
+function json(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`
 }
 
 // A second copy of a peer like React in one app is what D2 rules out, so the

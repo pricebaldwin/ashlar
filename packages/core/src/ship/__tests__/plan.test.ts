@@ -68,6 +68,7 @@ describe('planShip', () => {
     expect(item!.manifest).toEqual({
       name: '@acme/smoke.hello',
       version: '0.0.1',
+      type: 'module',
       ashlar: { kind: 'node', builtWith: TEST_ENV_ID },
     })
   })
@@ -109,6 +110,7 @@ describe('planShip', () => {
     expect(plan.items[0]!.manifest).toEqual({
       name: '@acme/smoke.hello',
       version: '0.0.1',
+      type: 'module',
       description: 'says hello',
       dependencies: { 'left-pad': '1.3.0' },
       ashlar: {
@@ -228,6 +230,7 @@ describe('planShip', () => {
       expect(items[0]!.manifest).toEqual({
         name: '@acme/smoke.hello',
         version: '1.0.1',
+        type: 'module',
         ashlar: { kind: 'node', builtWith: TEST_ENV_ID },
       })
     })

@@ -210,6 +210,7 @@ describe('createBlock', () => {
     ).toEqual({
       name: '@acme/smoke.hello',
       version: '0.0.0',
+      type: 'module',
       ashlar: { kind: 'node' },
     })
   })
@@ -308,6 +309,7 @@ describe('createBlock', () => {
     ).toEqual({
       name: '@acme/smoke.hello',
       version: '0.0.0',
+      type: 'module',
       description: 'greets people',
       dependencies: { 'left-pad': '1.3.0' },
       ashlar: { kind: 'node' },

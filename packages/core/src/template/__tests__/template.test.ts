@@ -187,7 +187,7 @@ describe('createTemplate', () => {
     ])
     expect(
       JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')),
-    ).toEqual({ dependencies: { 'left-pad': '1.3.0' } })
+    ).toEqual({ type: 'module', dependencies: { 'left-pad': '1.3.0' } })
     expect(
       JSON.parse(await readFile(join(dir, 'ashlar.template.json'), 'utf8')),
     ).toEqual({ kind: 'node', description: 'Greets people' })
