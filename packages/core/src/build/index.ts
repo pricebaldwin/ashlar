@@ -1,7 +1,8 @@
 // Builds: the fast local build for development, and the isolated build that
 // installs only a block's declared dependencies, which makes U2 checkable.
 // The isolated run is here, shared by publish (build, push) and ship (build,
-// test); the fast build waits for the workspace harness. Spec B1-B3, U1, U2.
+// test); the fast build runs in the workspace harness (harness/). Spec B1-B3,
+// U1, U2.
 
 import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
