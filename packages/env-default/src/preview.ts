@@ -13,6 +13,12 @@ export const storybookPreview: EnvPreview = {
   name: 'Storybook',
   toolchain: { ...dev!.toolchain, ...dev!.stories!.toolchain },
   output: ['index.json', 'iframe.html'],
+  appConfigs: [
+    'vite.config.ts',
+    'vite.config.mts',
+    'vite.config.js',
+    'vite.config.mjs',
+  ],
   files: (ctx) => ({
     '.storybook/main.js': main(ctx),
     ...(ctx.previewFile && {

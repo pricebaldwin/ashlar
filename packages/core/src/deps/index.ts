@@ -124,7 +124,11 @@ export async function installDependency(
         `${kind} blocks get ${dep} from their env (${env.id}), so a block doesn't declare it`,
       )
     }
-    if (kindDef.dev && dep in kindDef.dev.toolchain) {
+    if (
+      kindDef.dev &&
+      (dep in kindDef.dev.toolchain ||
+        dep in (kindDef.dev.stories?.toolchain ?? {}))
+    ) {
       throw new AshError(
         `${dep} is part of ${env.id}'s toolchain for ${kind} blocks, which the env installs itself`,
       )

@@ -19,7 +19,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { intersects, validRange } from 'semver'
 import { kindPinProblem } from '../deps/index.ts'
 import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
@@ -51,6 +51,7 @@ import {
 
 export const HARNESS_DIR = 'harness'
 const PACKAGES_DIR = 'packages'
+const PREVIEW_DIR = 'preview'
 const STATE_FILE = 'state.json'
 // Raised when the layout changes, so an older harness is rewritten and
 // installed again.
@@ -88,6 +89,9 @@ export interface DevPackage {
 export interface HarnessPlan {
   readonly root: string
   readonly packages: readonly DevPackage[]
+  // The package that previews the blocks' stories, when any block's kind
+  // keeps stories (U5).
+  readonly preview?: PreviewPlan
   // Reported, never fatal to the harness, so the app keeps running while they
   // are fixed.
   readonly problems: readonly string[]
@@ -97,6 +101,19 @@ export interface HarnessPlan {
   // What the app's package.json depends on: package name to link spec.
   readonly links: Readonly<Record<string, string>>
   readonly npmrc: string
+}
+
+export interface PreviewPlan {
+  readonly dir: string
+  readonly envId: string
+  // The tool, like "Storybook".
+  readonly name: string
+  readonly manifest: Readonly<Record<string, unknown>>
+  readonly files: Readonly<Record<string, string>>
+  // Keys of the blocks with at least one story, and of those whose kind
+  // keeps stories but that have none yet.
+  readonly blocks: readonly string[]
+  readonly without: readonly string[]
 }
 
 export interface PlanHarnessOptions {
@@ -268,10 +285,11 @@ export async function planHarness(
         ...nonEmpty('dependencies'),
         ...nonEmpty('peerDependencies'),
         // The block's own, then the toolchain, which wins as it does in the
-        // isolated build.
+        // isolated build, then what its stories need, if it keeps any.
         devDependencies: {
           ...sorted(fields.devDependencies!),
           ...dev.toolchain,
+          ...dev.stories?.toolchain,
         },
       },
       files: dev.files({ blockDir: relative(dir, blockDir) }),
@@ -279,9 +297,11 @@ export async function planHarness(
     })
   }
 
+  const preview = await planPreview(packages, opts, problems)
   return {
     root,
     packages,
+    ...(preview && { preview }),
     problems,
     kindProblems,
     links: Object.fromEntries(
@@ -309,9 +329,11 @@ export async function writeHarness(
     `${HARNESS_DIR}/\n`,
   )
   await writeText(join(root, 'package.json'), json({ private: true }))
+  // The preview is a member only when there is one, so a workspace with no
+  // stories gets the same harness as before.
   await writeText(
     join(root, 'pnpm-workspace.yaml'),
-    `packages:\n  - ${PACKAGES_DIR}/*\nnodeLinker: isolated\n`,
+    `packages:\n  - ${PACKAGES_DIR}/*\n${plan.preview ? `  - ${PREVIEW_DIR}\n` : ''}nodeLinker: isolated\n`,
   )
   await writeText(join(root, '.npmrc'), plan.npmrc)
 
@@ -330,18 +352,16 @@ export async function writeHarness(
       'package.json': json(p.manifest),
       ...p.files,
     }
-    // Generated files a kind no longer writes go; the install and the
-    // compiler's incremental state stay.
-    for (const entry of await readdir(p.dir)) {
-      if (
-        !(entry in files) &&
-        entry !== 'node_modules' &&
-        entry !== 'src' &&
-        !entry.endsWith('.tsbuildinfo')
-      ) {
-        await rm(join(p.dir, entry), { recursive: true, force: true })
-      }
-    }
+    // Generated files a kind no longer writes go; the install, the source
+    // link, and the compiler's incremental state stay.
+    await removeStale(
+      p.dir,
+      files,
+      (name) =>
+        name === 'node_modules' ||
+        name === 'src' ||
+        name.endsWith('.tsbuildinfo'),
+    )
     for (const [path, text] of Object.entries(files)) {
       await writeText(join(p.dir, path), text)
     }
@@ -350,6 +370,21 @@ export async function writeHarness(
       join(p.blockDir, 'node_modules'),
       relative(p.blockDir, join(p.dir, 'node_modules')),
     )
+  }
+
+  const previewDir = join(root, PREVIEW_DIR)
+  if (plan.preview) {
+    const files: Record<string, string> = {
+      'package.json': json(plan.preview.manifest),
+      ...plan.preview.files,
+    }
+    await mkdir(previewDir, { recursive: true })
+    await removeStale(previewDir, files, (name) => name === 'node_modules')
+    for (const [path, text] of Object.entries(files)) {
+      await writeText(join(previewDir, path), text)
+    }
+  } else {
+    await rm(previewDir, { recursive: true, force: true })
   }
 
   const blocksRoot = join(workspace.root, BLOCKS_DIR)
@@ -604,9 +639,126 @@ function dependenciesFirst(packages: readonly DevPackage[]): DevPackage[] {
   return order
 }
 
-// What decides the install: each dev package's manifest, and the registries.
+// The workspace's preview file, which wraps every story: ash's convention,
+// whatever the tool.
+const PREVIEW_FILES = [
+  'stories.preview.tsx',
+  'stories.preview.ts',
+  'stories.preview.jsx',
+  'stories.preview.js',
+]
+
+// Spec U5, W3. One preview for the workspace, from one env: the env every
+// block with stories shares, or else the universe's default when one of them
+// uses it, or else the first by key. Blocks on another env are left out and
+// reported, so one preview never mixes two envs' React (E7).
+async function planPreview(
+  packages: readonly DevPackage[],
+  opts: PlanHarnessOptions,
+  problems: string[],
+): Promise<PreviewPlan | undefined> {
+  const { workspace, universe } = opts
+  const withStories = packages.filter(
+    (p) =>
+      findKind(findEnv(opts.envs, p.envId), p.kind).dev!.stories !== undefined,
+  )
+  if (withStories.length === 0) return undefined
+  const envIds = [...new Set(withStories.map((p) => p.envId))]
+  const envId =
+    envIds.length === 1
+      ? envIds[0]!
+      : envIds.includes(universe.config.env)
+        ? universe.config.env
+        : withStories[0]!.envId
+  const env = findEnv(opts.envs, envId)
+  if (!env.preview) {
+    problems.push(
+      `${env.id} offers no way to preview stories, so the workspace has none`,
+    )
+    return undefined
+  }
+  const preview = env.preview
+  const dir = join(harnessRoot(workspace), PREVIEW_DIR)
+  const blocks: { key: string; dir: string; suffixes: readonly string[] }[] = []
+  const without: string[] = []
+  for (const p of withStories) {
+    if (p.envId !== envId) {
+      problems.push(
+        `${p.key}: its stories are left out of the workspace's ${preview.name}, which runs on ${envId}`,
+      )
+      continue
+    }
+    const stories = findKind(env, p.kind).dev!.stories!
+    const storyDir = join(p.blockDir, stories.dir)
+    if ((await storyFiles(storyDir, stories.suffixes)).length === 0) {
+      without.push(p.key)
+      continue
+    }
+    blocks.push({
+      key: p.key,
+      dir: relative(dir, storyDir),
+      suffixes: stories.suffixes,
+    })
+  }
+  const found = async (names: readonly string[]) => {
+    for (const name of names) {
+      if (await exists(join(workspace.root, name))) {
+        return relative(dir, join(workspace.root, name))
+      }
+    }
+    return undefined
+  }
+  const appConfig = (await hasApp(workspace))
+    ? await found(preview.appConfigs)
+    : undefined
+  const previewFile = await found(PREVIEW_FILES)
+  return {
+    dir,
+    envId,
+    name: preview.name,
+    manifest: {
+      private: true,
+      type: 'module',
+      devDependencies: preview.toolchain,
+    },
+    files: preview.files({
+      blocks,
+      reads: [
+        relative(dir, harnessRoot(workspace)),
+        relative(dir, join(workspace.root, BLOCKS_DIR)),
+        relative(dir, workspace.root),
+      ],
+      ...(appConfig && { appConfig }),
+      ...(previewFile && { previewFile }),
+    }),
+    blocks: blocks.map((b) => b.key),
+    without,
+  }
+}
+
+// A block's story files, by path in its story directory: those ending in one
+// of the suffixes, outside dot paths and node_modules.
+async function storyFiles(
+  dir: string,
+  suffixes: readonly string[],
+): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true }).catch(() => [])
+  return entries
+    .filter(
+      (path) =>
+        suffixes.some((s) => path.endsWith(s)) &&
+        !path
+          .split(sep)
+          .some((part) => part.startsWith('.') || part === 'node_modules'),
+    )
+    .sort()
+}
+
+// What decides the install: each dev package's manifest, the preview's, and
+// the registries.
 function installHash(plan: HarnessPlan): string {
-  const inputs = plan.packages.map((p) => [p.key, p.manifest])
+  const inputs: unknown[] = plan.packages.map((p) => [p.key, p.manifest])
+  if (plan.preview) inputs.push([PREVIEW_DIR, plan.preview.manifest])
   return createHash('sha256')
     .update(JSON.stringify([inputs, plan.npmrc]))
     .digest('hex')
@@ -630,7 +782,36 @@ async function link(path: string, target: string): Promise<void> {
 
 async function writeText(path: string, text: string): Promise<void> {
   const current = await readFile(path, 'utf8').catch(() => undefined)
-  if (current !== text) await writeFile(path, text)
+  if (current === text) return
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, text)
+}
+
+// Removes the files under `dir` that `keep` doesn't name (by path relative
+// to it), and directories left empty, sparing the top-level entries `spare`
+// accepts.
+async function removeStale(
+  dir: string,
+  keep: Readonly<Record<string, string>>,
+  spare: (name: string) => boolean,
+): Promise<void> {
+  const walk = async (rel: string): Promise<void> => {
+    for (const entry of await readdir(join(dir, rel), {
+      withFileTypes: true,
+    })) {
+      const path = rel ? join(rel, entry.name) : entry.name
+      if (!rel && spare(entry.name)) continue
+      if (entry.isDirectory()) {
+        await walk(path)
+        if ((await readdir(join(dir, path))).length === 0) {
+          await rm(join(dir, path), { recursive: true })
+        }
+      } else if (!(path in keep)) {
+        await rm(join(dir, path), { force: true })
+      }
+    }
+  }
+  await walk('')
 }
 
 function json(value: unknown): string {

@@ -94,7 +94,15 @@ describe('installDependency', () => {
         'react-client': {
           ...node,
           mayPin: ['react-client', 'shared'],
-          dev: { ...node.dev!, peers: { react: '^19.3.0' } },
+          dev: {
+            ...node.dev!,
+            peers: { react: '^19.3.0' },
+            stories: {
+              dir: 'stories',
+              suffixes: ['.stories.tsx'],
+              toolchain: { storybook: '10.6.1' },
+            },
+          },
         },
       },
     },
@@ -181,6 +189,7 @@ describe('installDependency', () => {
   it.each([
     ['react', 'board', 'react-client blocks get react from their env'],
     ['typescript', 'server', "is part of @ashlar/env-test@1.0.0's toolchain"],
+    ['storybook', 'board', "is part of @ashlar/env-test@1.0.0's toolchain"],
     ['nope', 'server', 'there is no package named nope'],
     ['left-pad@^9.0.0', 'server', 'no version of left-pad matches ^9.0.0'],
     ['Bad Name', 'server', 'is not an npm package name'],

@@ -118,6 +118,9 @@ export interface EnvPreview {
   // Files every build writes at the top of its output, so an earlier build
   // can be told apart from a directory of anything else.
   readonly output: readonly string[]
+  // Names of an app's own build config, at the workspace root, that the
+  // preview loads when it finds one, so stories get the app's plugins.
+  readonly appConfigs: readonly string[]
   // Config files for the preview package, by path relative to it.
   files(ctx: PreviewContext): Readonly<Record<string, string>>
   serve(opts: {

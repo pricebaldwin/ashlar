@@ -504,3 +504,99 @@ describe('runHarness', () => {
     ).rejects.toThrow('game.board (react-client) pins @acme/game.server@0.0.1')
   })
 })
+
+describe('the preview', () => {
+  // A workspace on testEnv with stories: board has one, cell has none.
+  async function stories() {
+    const s = { ...(await setUp()), envs: [testEnv({ stories: true })] }
+    const board = await block(s, 'board', 'node')
+    await mkdir(join(board, 'stories'), { recursive: true })
+    await writeFile(join(board, 'stories', 'board.stories.tsx'), '// stories\n')
+    await writeFile(join(board, 'stories', 'notes.md'), 'not a story\n')
+    await block(s, 'cell', 'node')
+    const plan = () => planHarness({ ...s, registry: fakeRegistry({}) })
+    return { ...s, board, plan }
+  }
+
+  it('previews the blocks with stories, naming those with none', async () => {
+    const { plan } = await stories()
+    const { preview } = await plan()
+    expect(preview).toMatchObject({
+      envId: TEST_ENV_ID,
+      name: 'Preview',
+      blocks: ['game.board'],
+      without: ['game.cell'],
+      manifest: { private: true, type: 'module', devDependencies: {} },
+    })
+    expect(JSON.parse(preview!.files['preview.json']!)).toEqual({
+      blocks: [
+        {
+          key: 'game.board',
+          dir: '../../../blocks/game/board/stories',
+          suffixes: ['.stories.tsx'],
+        },
+      ],
+      reads: ['..', '../../../blocks', '../../..'],
+    })
+  })
+
+  it("uses the app's config only when there is an app, and the workspace's preview file", async () => {
+    const { workspace, plan } = await stories()
+    await writeFile(join(workspace.root, 'app.config.js'), '')
+    await writeFile(join(workspace.root, 'stories.preview.tsx'), '')
+    const ctx = async () =>
+      JSON.parse((await plan()).preview!.files['preview.json']!)
+    expect(await ctx()).toMatchObject({
+      previewFile: '../../../stories.preview.tsx',
+    })
+    expect((await ctx()).appConfig).toBeUndefined()
+    await writeFile(join(workspace.root, 'package.json'), '{"name":"game"}\n')
+    expect((await ctx()).appConfig).toBe('../../../app.config.js')
+  })
+
+  it('writes the preview as a member of the harness, and removes it with the last story kind', async () => {
+    const s = await stories()
+    const first = await s.plan()
+    await writeHarness(first, { ...s, exec: fakePnpm(first).exec })
+    const root = harnessRoot(s.workspace)
+    const read = (path: string) => readFile(join(root, path), 'utf8')
+    expect(await read('pnpm-workspace.yaml')).toBe(
+      'packages:\n  - packages/*\n  - preview\nnodeLinker: isolated\n',
+    )
+    expect(JSON.parse(await read('preview/package.json'))).toEqual({
+      private: true,
+      type: 'module',
+      devDependencies: {},
+    })
+    expect(await read('preview/preview.json')).toBe(
+      first.preview!.files['preview.json'],
+    )
+
+    // The same workspace on an env whose kinds keep no stories.
+    const second = await planHarness({
+      ...s,
+      envs: [testEnv()],
+      registry: fakeRegistry({}),
+    })
+    expect(second.preview).toBeUndefined()
+    await writeHarness(second, { ...s, exec: fakePnpm(second).exec })
+    expect(await read('pnpm-workspace.yaml')).toBe(
+      'packages:\n  - packages/*\nnodeLinker: isolated\n',
+    )
+    await expect(read('preview/package.json')).rejects.toThrow()
+  })
+
+  it('reports an env that offers no preview for kinds that keep stories', async () => {
+    const s = await stories()
+    const { preview: _preview, ...env } = testEnv({ stories: true })
+    const plan = await planHarness({
+      ...s,
+      envs: [env],
+      registry: fakeRegistry({}),
+    })
+    expect(plan.preview).toBeUndefined()
+    expect(plan.problems).toEqual([
+      `${TEST_ENV_ID} offers no way to preview stories, so the workspace has none`,
+    ])
+  })
+})

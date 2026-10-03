@@ -98,6 +98,7 @@ export function testEnv(
         name: 'Preview',
         toolchain: {},
         output: ['index.json'],
+        appConfigs: ['app.config.js'],
         files: (ctx) => ({
           'preview.json': `${JSON.stringify(ctx, null, 2)}\n`,
         }),
