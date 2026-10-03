@@ -37,6 +37,10 @@ export const storybookPreview: EnvPreview = {
       '.storybook',
       '--disable-telemetry',
       '--no-version-updates',
+      // This machine only, as Vite's own default: the server reads the whole
+      // workspace (server.fs.allow below), so it isn't for the network.
+      '--host',
+      'localhost',
       ...(port === undefined ? [] : ['--port', String(port), '--exact-port']),
       // Not interactive: ask nothing and open no browser.
       ...(interactive ? [] : ['--ci']),

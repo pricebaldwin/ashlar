@@ -78,6 +78,8 @@ describe('storybookPreview', () => {
         '.storybook',
         '--disable-telemetry',
         '--no-version-updates',
+        '--host',
+        'localhost',
       ],
     })
     expect(
@@ -88,6 +90,8 @@ describe('storybookPreview', () => {
       '.storybook',
       '--disable-telemetry',
       '--no-version-updates',
+      '--host',
+      'localhost',
       '--port',
       '6010',
       '--exact-port',

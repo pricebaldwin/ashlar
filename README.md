@@ -164,11 +164,11 @@ ash stories --port 6006               # on a port of your own
 ash stories --build storybook-static  # a static site instead
 ```
 
-`ash stories` brings the harness up to date, then runs one Storybook for the whole workspace from `.ashlar/harness/preview/`, and names each react-client block with no story yet. Stories are titled by block (`game.board/board` for `blocks/game/board/stories/board.stories.tsx`), so leave `title` out of a story file's default export. Storybook finds the story files that exist when it starts, so restart it after a block's first story. Without a terminal (CI, a pipe) it asks nothing and opens no browser. `--build` empties its directory first, so the directory must be new, empty, or an earlier build, and never the workspace or anything in `blocks/`.
+`ash stories` brings the harness up to date, then runs one Storybook for the whole workspace from `.ashlar/harness/preview/`, and names each react-client block with no story yet. Stories are titled by block (`game.board/board` for `blocks/game/board/stories/board.stories.tsx`), so leave `title` out of a story file's default export. Storybook finds the story files that exist when it starts, so restart it after a block's first story. The dev server listens on this machine only (`localhost`), since it serves files from anywhere in the workspace. Without a terminal (CI, a pipe) it asks nothing and opens no browser. `--build` empties its directory first, so the directory must be new, empty, or an earlier build, and never the workspace or anything in `blocks/`.
 
 Two things at the workspace root reach every story:
 
-- When the workspace is an app, Storybook loads the app's `vite.config.ts` (or `.mts`, `.js`, `.mjs`), so its plugins apply. For Tailwind, add `@source "../blocks";` to the CSS file that imports Tailwind (the path is relative to that file), or it never sees the classes the blocks use.
+- When the workspace is an app, Storybook loads the app's `vite.config.ts` (or `.mts`, `.js`, `.mjs`), so its plugins apply. For Tailwind, add `@source "../blocks";` and `@source "../stories.preview.tsx";` to the CSS file that imports Tailwind (the paths are relative to that file). Storybook runs Vite from `.ashlar/harness/preview/`, and Tailwind only looks for classes under Vite's root by itself, so without them neither the blocks' classes nor the preview file's get any CSS.
 - An optional `stories.preview.tsx` (or `.ts`, `.jsx`, `.js`), committed with the app, whose default export is Storybook's preview: global CSS, decorators, providers.
 
 ```tsx
