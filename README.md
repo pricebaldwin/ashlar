@@ -156,7 +156,7 @@ A block only says what it pins; its version comes from shipping. A pin on anothe
 
 ### See blocks in Storybook
 
-A react-client block keeps its stories in `stories/` beside `src/`, as `<name>.stories.tsx` files. They ship with the block's source but never reach its build or the package it publishes, and nothing checks them yet.
+A react-client block keeps its stories in `stories/` beside `src/`, as `<name>.stories.tsx` files; `ash create react-client` writes a first one. They ship with the block's source but never reach its build or the package it publishes, and nothing checks them yet.
 
 ```
 ash stories                           # Storybook with every block's stories; Ctrl-C stops it

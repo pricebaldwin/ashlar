@@ -160,32 +160,18 @@ describe('ash stories on env-default', () => {
     const ash = (...argv: string[]) => runAsh(argv, { cwd, configDir, attach })
     expect((await ash('init')).exitCode).toBe(0)
     expect((await ash('create', 'react-client', 'game.board')).exitCode).toBe(0)
-    const stories = join(cwd, 'blocks', 'game', 'board', 'stories')
-    await mkdir(stories, { recursive: true })
-    await writeFile(
-      join(stories, 'board.stories.tsx'),
-      [
-        "import type { Meta, StoryObj } from '@storybook/react-vite'",
-        "import { Greeting } from '../src/index.ts'",
-        '',
-        'export default { component: Greeting } satisfies Meta<typeof Greeting>',
-        '',
-        "export const Plain: StoryObj<typeof Greeting> = { args: { who: 'world' } }",
-        '',
-      ].join('\n'),
-    )
     const result = await ash('stories', '--build', 'out')
     expect(result.stderr, output).toBe('')
     expect(result.stdout).toContain(
       `Wrote a static Storybook to ${join(cwd, 'out')}\n`,
     )
-    const index = JSON.parse(
+    const { entries } = JSON.parse(
       await readFile(join(cwd, 'out', 'index.json'), 'utf8'),
-    )
-    // Titled by block, read from the block's own source.
-    expect(index.entries['game-board-board--plain']).toMatchObject({
-      title: 'game.board/board',
-      importPath: '../../../blocks/game/board/stories/board.stories.tsx',
-    })
+    ) as { entries: Record<string, { title: string; name: string }> }
+    // The template's story, titled by block and read from its own source.
+    expect(Object.values(entries).map((e) => `${e.title}: ${e.name}`)).toEqual([
+      'game.board/greeting: World',
+      'game.board/greeting: Everyone',
+    ])
   }, 300_000)
 })

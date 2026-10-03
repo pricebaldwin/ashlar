@@ -4,8 +4,9 @@
 // carry no CSS files (Tailwind classes, inline styles, or CSS-in-JS), since
 // tsc would not copy them; checkImports fails the build instead. React is a
 // peer, so an app has one copy (D2), at the range every react-client block
-// on this env shares (E7). Storybook is not a kind's step: it belongs to the
-// workspace setup of an env with React kinds, which waits for the harness.
+// on this env shares (E7). Storybook is not a kind's step: the env's preview
+// (preview.ts) runs it for a workspace (U5). The template's story sits in
+// stories/, which the build never compiles and the package never ships.
 
 import { TOOLCHAIN, toolchain } from './toolchain.ts'
 import { COMPILER_OPTIONS, tsKind } from './ts-kind.ts'
@@ -89,6 +90,26 @@ it('greets', () => {
   render(<Greeting who="world" />)
   expect(screen.getByText('Hello, world')).toBeTruthy()
 })
+`,
+    // One story per state the component supports. The title comes from the
+    // block, so it is left out.
+    'stories/greeting.stories.tsx': `import type { Meta, StoryObj } from '@storybook/react-vite'
+import { Greeting } from '../src/index.ts'
+
+const meta = {
+  component: Greeting,
+  args: { who: 'world' },
+} satisfies Meta<typeof Greeting>
+
+export default meta
+
+type Story = StoryObj<typeof meta>
+
+export const World: Story = {}
+
+export const Everyone: Story = {
+  args: { who: 'everyone' },
+}
 `,
   }),
 })

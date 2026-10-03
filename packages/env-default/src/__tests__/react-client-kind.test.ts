@@ -1,4 +1,4 @@
-import { access, readFile } from 'node:fs/promises'
+import { access, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Exec } from '@ashlar/core'
 import { describe, expect, it } from 'vitest'
@@ -32,6 +32,11 @@ describe('react-client kind', () => {
       expect(await dist('index.js')).toMatch(/from ["']\.\/greeting\.js["']/)
       await access(join(workDir, 'dist', 'greeting.d.ts'))
       await access(join(workDir, 'dist', 'index.d.ts'))
+      // The template's story is source only: never compiled, never shipped.
+      expect(files['stories/greeting.stories.tsx']).toBeDefined()
+      expect(await readdir(join(workDir, 'dist'), { recursive: true })).toEqual(
+        expect.not.arrayContaining([expect.stringMatching(/stories/)]),
+      )
 
       const manifest = JSON.parse(
         await readFile(join(workDir, 'package.json'), 'utf8'),
