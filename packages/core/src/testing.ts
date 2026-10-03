@@ -50,6 +50,9 @@ export function testEnv(
   opts: {
     readonly seen?: string[]
     readonly fail?: (step: TestStep, label: string) => string | undefined
+    // Gives the node kind stories, and the env a preview that runs no tool:
+    // its one file is the context it was given, as JSON.
+    readonly stories?: boolean
   } = {},
 ): Env {
   const step = (name: TestStep, prefix = ''): Task => ({
@@ -80,9 +83,38 @@ export function testEnv(
           }),
           build: [step('build', 'dev ')],
           test: [step('test', 'dev ')],
+          ...(opts.stories && {
+            stories: {
+              dir: 'stories',
+              suffixes: ['.stories.tsx'],
+              toolchain: {},
+            },
+          }),
         },
       },
     },
+    ...(opts.stories && {
+      preview: {
+        name: 'Preview',
+        toolchain: {},
+        output: ['index.json'],
+        files: (ctx) => ({
+          'preview.json': `${JSON.stringify(ctx, null, 2)}\n`,
+        }),
+        serve: ({ port, interactive }) => ({
+          command: 'node_modules/.bin/preview',
+          args: [
+            'serve',
+            ...(port === undefined ? [] : [`--port=${port}`]),
+            ...(interactive ? [] : ['--ci']),
+          ],
+        }),
+        build: ({ outDir }) => ({
+          command: 'node_modules/.bin/preview',
+          args: ['build', outDir],
+        }),
+      },
+    }),
   }
 }
 

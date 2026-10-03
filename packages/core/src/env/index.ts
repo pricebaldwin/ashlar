@@ -57,12 +57,75 @@ export interface KindDev {
   files(ctx: DevContext): Readonly<Record<string, string>>
   readonly build: readonly Task[]
   readonly test: readonly Task[]
+  // Set for a kind whose blocks keep stories (U5).
+  readonly stories?: KindStories
 }
 
 export interface Env {
   // Name and exact version, like "@ashlar/env-default@0.1.0".
   readonly id: string
   readonly kinds: Readonly<Record<string, Kind>>
+  // How a workspace previews the blocks of kinds with stories (U5, W3).
+  readonly preview?: EnvPreview
+}
+
+// Spec U5: a kind whose blocks render keeps stories, the states its
+// components are known to support, in a directory beside src/. They ship
+// with the block's source but are never compiled or published.
+export interface KindStories {
+  readonly dir: string
+  // What ends the name of a story file, like ".stories.tsx".
+  readonly suffixes: readonly string[]
+  // Installed beside the kind's toolchain in a block's dev package, so a
+  // story's own imports resolve, like the story types.
+  readonly toolchain: Readonly<Record<string, string>>
+}
+
+export interface PreviewContext {
+  // Each block with stories, its story directory relative to the preview
+  // package, and what ends a story file's name.
+  readonly blocks: readonly {
+    readonly key: string
+    readonly dir: string
+    readonly suffixes: readonly string[]
+  }[]
+  // Directories the preview's server may read, relative to the preview
+  // package: the harness, the blocks, and the workspace root.
+  readonly reads: readonly string[]
+  // The app's own build config, relative to the preview package, when the
+  // workspace holds an app, so its plugins (CSS, say) apply to stories.
+  readonly appConfig?: string
+  // The workspace's preview file, relative to the preview package: what
+  // every story is wrapped in (styles, providers).
+  readonly previewFile?: string
+}
+
+// A program the CLI runs in the preview package. A command with a path
+// separator is relative to that package.
+export interface ToolCommand {
+  readonly command: string
+  readonly args: readonly string[]
+}
+
+// Spec U5, W3, E1. The tool a workspace previews its blocks' stories with,
+// in one package of the harness. Not build output, so an env version can
+// gain it (E8).
+export interface EnvPreview {
+  // The tool, for messages, like "Storybook".
+  readonly name: string
+  // Exact versions, installed in the preview package.
+  readonly toolchain: Readonly<Record<string, string>>
+  // Files every build writes at the top of its output, so an earlier build
+  // can be told apart from a directory of anything else.
+  readonly output: readonly string[]
+  // Config files for the preview package, by path relative to it.
+  files(ctx: PreviewContext): Readonly<Record<string, string>>
+  serve(opts: {
+    readonly port?: number
+    readonly interactive: boolean
+  }): ToolCommand
+  // `outDir` is absolute.
+  build(opts: { readonly outDir: string }): ToolCommand
 }
 
 // Spec E2: block, then library, then universe.

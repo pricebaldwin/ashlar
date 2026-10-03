@@ -34,8 +34,19 @@ export interface TsKindOptions {
   // The kinds of block this kind may pin (open question 13). A policy for
   // new versions, not build output, so it can join an env version.
   readonly mayPin?: readonly string[]
+  // For a kind whose blocks keep stories in stories/ (U5): what a story file
+  // is named, and what a block's dev package needs for them. Stories are
+  // never compiled, so this is harness data only.
+  readonly stories?: {
+    readonly suffixes: readonly string[]
+    readonly toolchain: Readonly<Record<string, string>>
+  }
   readonly template: Kind['template']
 }
+
+// Where a block keeps its stories, beside src/, so the compile never sees
+// them (U5).
+export const STORIES_DIR = 'stories'
 
 // What every kind's tsconfig starts from: ESM and .d.ts from src/ to dist/.
 export const COMPILER_OPTIONS = {
@@ -192,11 +203,14 @@ export function tsKind(opts: TsKindOptions): Kind {
     toolchain: opts.toolchain,
     peers: opts.peers ?? {},
     files: ({ blockDir }) => ({
-      // For the editor: the tests too, and composite, so a solution file
-      // can reference it.
+      // For the editor: the tests and any stories too, and composite, so a
+      // solution file can reference it.
       'tsconfig.json': json({
         compilerOptions: { ...devOptions, composite: true },
-        include: [`${blockDir}/src`],
+        include: [
+          `${blockDir}/src`,
+          ...(opts.stories ? [`${blockDir}/${STORIES_DIR}`] : []),
+        ],
       }),
       'tsconfig.build.json': json({
         compilerOptions: devOptions,
@@ -252,6 +266,13 @@ export default {
         },
       },
     ],
+    ...(opts.stories && {
+      stories: {
+        dir: STORIES_DIR,
+        suffixes: opts.stories.suffixes,
+        toolchain: opts.stories.toolchain,
+      },
+    }),
   }
 
   return {

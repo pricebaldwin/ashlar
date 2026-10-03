@@ -20,6 +20,11 @@ export const TOOLCHAIN = {
   jsdom: '30.1.1',
   '@testing-library/react': '16.3.3',
   '@testing-library/dom': '10.4.2',
+  // Previews only (U5): no kind's build installs these, so moving them is
+  // not a new env version, as long as the React they render with stays the
+  // kinds'.
+  storybook: '10.6.1',
+  '@storybook/react-vite': '10.6.1',
 } as const
 
 export type ToolName = keyof typeof TOOLCHAIN

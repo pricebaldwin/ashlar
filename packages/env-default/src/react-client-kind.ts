@@ -62,6 +62,11 @@ afterEach(() => {
   checkImports: true,
   // Never Node code in the browser: shared code, or other components.
   mayPin: ['react-client', 'shared'],
+  // Stories need their types, and storybook/test for spies.
+  stories: {
+    suffixes: ['.stories.tsx', '.stories.ts'],
+    toolchain: toolchain('storybook', '@storybook/react-vite'),
+  },
   template: ({ name }) => ({
     'src/index.ts': `// ${name}
 

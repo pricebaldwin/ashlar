@@ -69,3 +69,31 @@ describe.each(Object.keys(envDefault.kinds))(
     })
   },
 )
+
+describe('stories', () => {
+  it('reach the editor for kinds that keep them, never the fast build', () => {
+    for (const [name, kind] of Object.entries(envDefault.kinds)) {
+      const files = kind.dev!.files({ blockDir: 'b' })
+      const editor = JSON.parse(files['tsconfig.json']!).include
+      expect(editor).toEqual(
+        kind.dev!.stories ? ['b/src', 'b/stories'] : ['b/src'],
+      )
+      expect(JSON.parse(files['tsconfig.build.json']!).include, name).toEqual([
+        'b/src',
+      ])
+    }
+    expect(
+      Object.entries(envDefault.kinds)
+        .filter(([, k]) => k.dev!.stories)
+        .map(([name]) => name),
+    ).toEqual(['react-client'])
+  })
+
+  it("preview with the kind's own toolchain, so there is one React and one Storybook", () => {
+    const dev = envDefault.kinds['react-client']!.dev!
+    expect(envDefault.preview!.toolchain).toEqual({
+      ...dev.toolchain,
+      ...dev.stories!.toolchain,
+    })
+  })
+})
