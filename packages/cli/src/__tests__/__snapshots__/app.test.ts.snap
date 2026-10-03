@@ -173,6 +173,20 @@ ARGUMENTS
 "
 `;
 
+exports[`app > keeps the documented surface stable > ash stories 1`] = `
+"USAGE
+  ash stories [--port port] [--build dir]
+  ash stories --help
+
+See the workspace's stories
+
+FLAGS
+     [--port]   Port for the dev server, instead of the tool's default
+     [--build]  Write a static site to this directory instead of serving; it must be new, empty, or an earlier build
+  -h  --help    Print help information and exit
+"
+`;
+
 exports[`app > keeps the documented surface stable > ash template create 1`] = `
 "USAGE
   ash template create [--from block] [--description text] [--replace] <name>

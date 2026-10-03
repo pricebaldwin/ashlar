@@ -10,6 +10,7 @@ import { libraryCreateCommand } from './commands/library.ts'
 import { publishCommand } from './commands/publish.ts'
 import { setupCommand } from './commands/setup.ts'
 import { shipCommand } from './commands/ship.ts'
+import { storiesCommand } from './commands/stories.ts'
 import {
   templateCreateCommand,
   templateListCommand,
@@ -44,6 +45,7 @@ export const routes = buildRouteMap({
     install: installCommand,
     build: buildBlocksCommand,
     test: testCommand,
+    stories: storiesCommand,
     ship: shipCommand,
     publish: publishCommand,
     graph: graphCommand,

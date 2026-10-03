@@ -4,6 +4,7 @@ import { envDefault } from '@ashlar/env-default'
 import { run } from '@stricli/core'
 import { homedir } from 'node:os'
 import { app } from './app.ts'
+import { realAttach } from './attach.ts'
 import { clackPrompter } from './prompt.ts'
 
 await run(app, process.argv.slice(2), {
@@ -14,5 +15,6 @@ await run(app, process.argv.slice(2), {
   home: homedir(),
   configDir: defaultConfigDir(process.env, homedir()),
   exec: realExec,
+  attach: realAttach,
   envs: [envDefault],
 })

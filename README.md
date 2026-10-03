@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, `ash graph`, `ash test`, `ash build`, and `ash install` work; `ash ship --scratch` does not yet.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, `ash graph`, `ash test`, `ash build`, `ash install`, and `ash stories` work; `ash ship --scratch` does not yet.
 
 ## Getting started from a fresh clone
 
@@ -153,6 +153,40 @@ ash install @acme/game.rules game.server  # a block of the universe: pinned exac
 It picks the newest stable version that is at least a day old, since pnpm holds back newer ones, and refuses what the block's env already provides, like React for a react-client block. A block of the universe is pinned at the version ship will use: the one in your workspace, or its newest published version, provided the kinds allow it (a react-client block can't pin a node block). Then it brings the harness up to date, so the block can use the package right away.
 
 A block only says what it pins; its version comes from shipping. A pin on another block in the workspace is linked to that block's source when it names the block's base version (or, for a block not shipped yet, its first version, `0.0.1`); any other version installs from your registry. Blocks created before ash wrote `"type": "module"` into new ones need it added, or Node warns about every file. After a fresh clone, run `ash init` before or after `pnpm install`; the links work once both have run. The app must install with pnpm: npm has no `link:` entries, so npm and yarn apps are not supported yet.
+
+### See blocks in Storybook
+
+A react-client block keeps its stories in `stories/` beside `src/`, as `<name>.stories.tsx` files. They ship with the block's source but never reach its build or the package it publishes, and nothing checks them yet.
+
+```
+ash stories                           # Storybook with every block's stories; Ctrl-C stops it
+ash stories --port 6006               # on a port of your own
+ash stories --build storybook-static  # a static site instead
+```
+
+`ash stories` brings the harness up to date, then runs one Storybook for the whole workspace from `.ashlar/harness/preview/`, and names each react-client block with no story yet. Stories are titled by block (`game.board/board` for `blocks/game/board/stories/board.stories.tsx`), so leave `title` out of a story file's default export. Storybook finds the story files that exist when it starts, so restart it after a block's first story. Without a terminal (CI, a pipe) it asks nothing and opens no browser. `--build` empties its directory first, so the directory must be new, empty, or an earlier build, and never the workspace or anything in `blocks/`.
+
+Two things at the workspace root reach every story:
+
+- When the workspace is an app, Storybook loads the app's `vite.config.ts` (or `.mts`, `.js`, `.mjs`), so its plugins apply. For Tailwind, add `@source "../blocks";` to the CSS file that imports Tailwind (the path is relative to that file), or it never sees the classes the blocks use.
+- An optional `stories.preview.tsx` (or `.ts`, `.jsx`, `.js`), committed with the app, whose default export is Storybook's preview: global CSS, decorators, providers.
+
+```tsx
+import type { Preview } from '@storybook/react-vite'
+import './src/index.css'
+
+export default {
+  decorators: [
+    (Story) => (
+      <div className="p-4">
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Preview
+```
+
+Storybook runs it from the harness, so it works as is, but your editor resolves `@storybook/react-vite` from the app: add it to the app's devDependencies, at the version in `.ashlar/harness/preview/package.json`, to type-check this file.
 
 ### Templates of your own
 

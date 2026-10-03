@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from './app.ts'
+import type { Attach } from './attach.ts'
 import type { Prompter } from './prompt.ts'
 
 // Test helper, not a test: runs the CLI in-process with captured output,
@@ -63,6 +64,7 @@ export async function runAsh(
     home?: string
     configDir?: string
     exec?: Exec
+    attach?: Attach
     envs?: readonly Env[]
   } = {},
 ): Promise<RunResult> {
@@ -86,6 +88,12 @@ export async function runAsh(
     configDir:
       opts.configDir ?? join(tmpdir(), `ashlar-config-${randomUUID()}`),
     exec: opts.exec ?? realExec,
+    // Never a real long-running program by accident.
+    attach:
+      opts.attach ??
+      (async (command) => {
+        throw new Error(`unexpected attach: ${command}`)
+      }),
     envs: opts.envs ?? [envDefault],
   })
   return { stdout, stderr, exitCode: Number(proc.exitCode ?? 0), rejected }

@@ -35,9 +35,11 @@ import {
 } from '../../workspace/index.ts'
 import {
   appPeerProblems,
+  checkStoriesOutput,
   harnessRoot,
   linkApp,
   planHarness,
+  prepareStories,
   runHarness,
   writeHarness,
 } from '../index.ts'
@@ -505,19 +507,19 @@ describe('runHarness', () => {
   })
 })
 
-describe('the preview', () => {
-  // A workspace on testEnv with stories: board has one, cell has none.
-  async function stories() {
-    const s = { ...(await setUp()), envs: [testEnv({ stories: true })] }
-    const board = await block(s, 'board', 'node')
-    await mkdir(join(board, 'stories'), { recursive: true })
-    await writeFile(join(board, 'stories', 'board.stories.tsx'), '// stories\n')
-    await writeFile(join(board, 'stories', 'notes.md'), 'not a story\n')
-    await block(s, 'cell', 'node')
-    const plan = () => planHarness({ ...s, registry: fakeRegistry({}) })
-    return { ...s, board, plan }
-  }
+// A workspace on testEnv with stories: board has one, cell has none.
+async function stories() {
+  const s = { ...(await setUp()), envs: [testEnv({ stories: true })] }
+  const board = await block(s, 'board', 'node')
+  await mkdir(join(board, 'stories'), { recursive: true })
+  await writeFile(join(board, 'stories', 'board.stories.tsx'), '// stories\n')
+  await writeFile(join(board, 'stories', 'notes.md'), 'not a story\n')
+  await block(s, 'cell', 'node')
+  const plan = () => planHarness({ ...s, registry: fakeRegistry({}) })
+  return { ...s, board, plan }
+}
 
+describe('the preview', () => {
   it('previews the blocks with stories, naming those with none', async () => {
     const { plan } = await stories()
     const { preview } = await plan()
@@ -525,7 +527,12 @@ describe('the preview', () => {
       envId: TEST_ENV_ID,
       name: 'Preview',
       blocks: ['game.board'],
-      without: ['game.cell'],
+      without: [
+        {
+          key: 'game.cell',
+          add: 'blocks/game/cell/stories/<name>.stories.tsx',
+        },
+      ],
       manifest: { private: true, type: 'module', devDependencies: {} },
     })
     expect(JSON.parse(preview!.files['preview.json']!)).toEqual({
@@ -598,5 +605,127 @@ describe('the preview', () => {
     expect(plan.problems).toEqual([
       `${TEST_ENV_ID} offers no way to preview stories, so the workspace has none`,
     ])
+  })
+})
+
+describe('prepareStories', () => {
+  it('writes the harness and says what to run, building or serving', async () => {
+    const { workspace, ...s } = await stories()
+    const pnpm = fakePnpm(await s.plan())
+    const opts = {
+      ...s,
+      workspace,
+      registry: fakeRegistry({}),
+      exec: pnpm.exec,
+    }
+    const dir = join(harnessRoot(workspace), 'preview')
+    const serve = await prepareStories({
+      ...opts,
+      mode: { type: 'serve', port: 6006, interactive: false },
+    })
+    expect(serve.installed).toBe(true)
+    expect(serve.run).toEqual({
+      name: 'Preview',
+      command: join(dir, 'node_modules/.bin/preview'),
+      args: ['serve', '--port=6006', '--ci'],
+      cwd: dir,
+    })
+    const outDir = join(await tempDir(), 'out')
+    const build = await prepareStories({
+      ...opts,
+      mode: { type: 'build', outDir },
+    })
+    expect(build.installed).toBe(false)
+    expect(build.run?.args).toEqual(['build', outDir])
+  })
+
+  it('says nothing to run while no block has a story, and leaves the app alone', async () => {
+    const s = await stories()
+    await rm(join(s.board, 'stories'), { recursive: true })
+    await writeFile(join(s.workspace.root, 'package.json'), '{"name":"game"}\n')
+    const pnpm = fakePnpm(await s.plan())
+    const { plan, run } = await prepareStories({
+      ...s,
+      registry: fakeRegistry({}),
+      exec: pnpm.exec,
+      mode: { type: 'serve', interactive: true },
+    })
+    expect(run).toBeUndefined()
+    expect(plan.preview?.without.map((b) => b.key)).toEqual([
+      'game.board',
+      'game.cell',
+    ])
+    expect(await readFile(join(s.workspace.root, 'package.json'), 'utf8')).toBe(
+      '{"name":"game"}\n',
+    )
+  })
+
+  it('checks the output directory before writing anything', async () => {
+    const s = await stories()
+    await expect(
+      prepareStories({
+        ...s,
+        registry: fakeRegistry({}),
+        exec: fakePnpm(await s.plan()).exec,
+        mode: { type: 'build', outDir: s.workspace.root },
+      }),
+    ).rejects.toThrow('holds the workspace')
+    await expect(readdir(harnessRoot(s.workspace))).rejects.toThrow()
+  })
+})
+
+describe('checkStoriesOutput', () => {
+  async function check(
+    outDir: (s: Awaited<ReturnType<typeof setUp>>) => string,
+  ) {
+    const s = await setUp()
+    return checkStoriesOutput(outDir(s), { ...s, output: ['index.json'] })
+  }
+
+  it('takes a new directory, an empty one, and an earlier build', async () => {
+    const parent = await tempDir()
+    await expect(
+      check(() => join(parent, 'new', 'out')),
+    ).resolves.toBeUndefined()
+    await expect(check(() => parent)).resolves.toBeUndefined()
+    await writeFile(join(parent, 'index.json'), '{}\n')
+    await writeFile(join(parent, 'other.js'), '')
+    await expect(check(() => parent)).resolves.toBeUndefined()
+  })
+
+  it('refuses a directory holding anything else, and a file', async () => {
+    const parent = await tempDir()
+    await writeFile(join(parent, 'notes.md'), '')
+    await expect(check(() => parent)).rejects.toThrow(
+      "holds files that aren't an earlier build",
+    )
+    await expect(check(() => join(parent, 'notes.md'))).rejects.toThrow(
+      'is a file',
+    )
+  })
+
+  it('refuses the workspace, what holds it, and what is in its blocks, its .ashlar/, or the universe', async () => {
+    await expect(check(({ workspace }) => workspace.root)).rejects.toThrow(
+      'holds the workspace',
+    )
+    await expect(
+      check(({ workspace }) => join(workspace.root, '..')),
+    ).rejects.toThrow('holds the workspace')
+    await expect(
+      check(({ workspace }) => join(workspace.root, 'blocks', 'out')),
+    ).rejects.toThrow('is in the blocks')
+    await expect(
+      check(({ workspace }) => join(workspace.root, '.ashlar', 'out')),
+    ).rejects.toThrow("is in the workspace's .ashlar/")
+    await expect(
+      check(({ universe }) => join(universe.root, 'game')),
+    ).rejects.toThrow('is in the universe')
+    await expect(
+      check(({ universe }) => join(universe.root, '..')),
+    ).rejects.toThrow('holds the universe')
+    // Beside the blocks, in the workspace, is fine.
+    await expect(
+      check(({ workspace }) => join(workspace.root, 'storybook-static')),
+    ).resolves.toBeUndefined()
   })
 })

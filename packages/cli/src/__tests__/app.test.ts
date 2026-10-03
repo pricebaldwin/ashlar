@@ -21,6 +21,7 @@ describe('app', () => {
       'install',
       'build',
       'test',
+      'stories',
       'ship',
       'publish',
       'graph',

@@ -19,7 +19,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { intersects, validRange } from 'semver'
 import { kindPinProblem } from '../deps/index.ts'
 import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
@@ -110,10 +110,11 @@ export interface PreviewPlan {
   readonly name: string
   readonly manifest: Readonly<Record<string, unknown>>
   readonly files: Readonly<Record<string, string>>
-  // Keys of the blocks with at least one story, and of those whose kind
-  // keeps stories but that have none yet.
+  // Keys of the blocks with at least one story.
   readonly blocks: readonly string[]
-  readonly without: readonly string[]
+  // The blocks whose kind keeps stories but that have none yet, each with
+  // where its first story would go, relative to the workspace root.
+  readonly without: readonly { readonly key: string; readonly add: string }[]
 }
 
 export interface PlanHarnessOptions {
@@ -540,6 +541,115 @@ export async function refreshHarness(
   return { plan, installed, ...(app && { app }), warnings }
 }
 
+export type StoriesMode =
+  | {
+      readonly type: 'serve'
+      readonly port?: number
+      readonly interactive: boolean
+    }
+  // `outDir` is absolute.
+  | { readonly type: 'build'; readonly outDir: string }
+
+export interface PreparedStories {
+  readonly plan: HarnessPlan
+  readonly installed: boolean
+  // What to run in the preview package; undefined when no block has stories.
+  readonly run?: {
+    readonly name: string
+    readonly command: string
+    readonly args: readonly string[]
+    readonly cwd: string
+  }
+}
+
+// Spec U5, W3: what `ash stories` runs. Checks a build's output directory
+// first, brings the harness up to date (never the app's entries), and says
+// how to run the workspace's preview. Kind-rule problems are reported, not
+// refused: looking at stories is not verifying them.
+export async function prepareStories(
+  opts: PlanHarnessOptions & {
+    readonly exec: Exec
+    readonly mode: StoriesMode
+  },
+): Promise<PreparedStories> {
+  const plan = await planHarness(opts)
+  const { preview } = plan
+  const env = preview ? findEnv(opts.envs, preview.envId).preview : undefined
+  if (opts.mode.type === 'build') {
+    await checkStoriesOutput(opts.mode.outDir, {
+      ...opts,
+      output: env?.output ?? [],
+    })
+  }
+  const { installed } = await writeHarness(plan, opts)
+  if (!preview || !env || preview.blocks.length === 0) {
+    return { plan, installed }
+  }
+  const { command, args } =
+    opts.mode.type === 'serve'
+      ? env.serve({ port: opts.mode.port, interactive: opts.mode.interactive })
+      : env.build({ outDir: opts.mode.outDir })
+  return {
+    plan,
+    installed,
+    run: {
+      name: env.name,
+      command: command.includes('/') ? join(preview.dir, command) : command,
+      args,
+      cwd: preview.dir,
+    },
+  }
+}
+
+// A preview's build empties its output directory first, so the directory
+// must hold nothing but an earlier build. Refuses the workspace, anything
+// that contains it, and anything inside its blocks, its .ashlar/, or the
+// universe.
+export async function checkStoriesOutput(
+  outDir: string,
+  opts: {
+    readonly workspace: Workspace
+    readonly universe: Universe
+    // Files every earlier build has at its top.
+    readonly output: readonly string[]
+  },
+): Promise<void> {
+  const dir = resolve(outDir)
+  const within = (parent: string) =>
+    dir === parent || dir.startsWith(`${parent}${sep}`)
+  const holds = (child: string) => child.startsWith(`${dir}${sep}`)
+  const { workspace, universe } = opts
+  if (dir === workspace.root || holds(workspace.root)) {
+    throw new AshError(
+      `${dir} holds the workspace, and a build empties its output directory first. Pick a directory of its own, like ${join(workspace.root, 'storybook-static')}.`,
+    )
+  }
+  for (const [place, path] of [
+    ['the blocks', join(workspace.root, BLOCKS_DIR)],
+    ["the workspace's .ashlar/", join(workspace.root, WORKSPACE_DIR)],
+    ['the universe', universe.root],
+  ] as const) {
+    if (within(path) || holds(path)) {
+      throw new AshError(
+        `${dir} ${within(path) ? 'is in' : 'holds'} ${place}, and a build empties its output directory first. Pick a directory of its own.`,
+      )
+    }
+  }
+  const stat = await lstat(dir).catch(() => undefined)
+  if (!stat) return
+  if (!stat.isDirectory()) {
+    throw new AshError(`${dir} is a file, not a directory`)
+  }
+  const entries = await readdir(dir)
+  if (entries.length === 0) return
+  if (opts.output.length > 0 && opts.output.every((f) => entries.includes(f))) {
+    return
+  }
+  throw new AshError(
+    `${dir} holds files that aren't an earlier build, and a build empties its output directory first. Pick a new or empty directory.`,
+  )
+}
+
 export type HarnessEvent =
   | { readonly type: 'installed'; readonly plan: HarnessPlan }
   | { readonly type: 'dev-start'; readonly package: DevPackage }
@@ -680,7 +790,7 @@ async function planPreview(
   const preview = env.preview
   const dir = join(harnessRoot(workspace), PREVIEW_DIR)
   const blocks: { key: string; dir: string; suffixes: readonly string[] }[] = []
-  const without: string[] = []
+  const without: { key: string; add: string }[] = []
   for (const p of withStories) {
     if (p.envId !== envId) {
       problems.push(
@@ -691,7 +801,10 @@ async function planPreview(
     const stories = findKind(env, p.kind).dev!.stories!
     const storyDir = join(p.blockDir, stories.dir)
     if ((await storyFiles(storyDir, stories.suffixes)).length === 0) {
-      without.push(p.key)
+      without.push({
+        key: p.key,
+        add: `${relative(workspace.root, storyDir)}${sep}<name>${stories.suffixes[0] ?? ''}`,
+      })
       continue
     }
     blocks.push({

@@ -1,5 +1,6 @@
 import type { Env, Exec } from '@ashlar/core'
 import type { CommandContext } from '@stricli/core'
+import type { Attach } from './attach.ts'
 import type { Prompter } from './prompt.ts'
 
 // What every command receives as `this`. Commands reach the terminal, the
@@ -18,6 +19,9 @@ export interface AshContext extends CommandContext {
   // machine's universe.
   readonly configDir: string
   readonly exec: Exec
+  // Runs a program the user watches, like a dev server, with the terminal
+  // passed through, until it ends or the user stops it.
+  readonly attach: Attach
   // The envs this ash can build with. Core never imports one itself. The
   // first is the default env for a new universe.
   readonly envs: readonly Env[]
