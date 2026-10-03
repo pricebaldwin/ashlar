@@ -45,9 +45,9 @@ describe('app', () => {
 
 describe('runAsh', () => {
   it('exits 1 with a message for an unbuilt command', async () => {
-    const result = await runAsh(['install', 'zod', 'smoke.hello'])
+    const result = await runAsh(['ship', '--scratch'])
     expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain('ash install: not implemented yet')
+    expect(result.stderr).toContain('ash ship --scratch: not implemented yet')
   })
 
   it('rejects an unknown flag before the command runs', async () => {

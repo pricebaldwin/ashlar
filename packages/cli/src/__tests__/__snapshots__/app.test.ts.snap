@@ -89,16 +89,17 @@ FLAGS
 
 exports[`app > keeps the documented surface stable > ash install 1`] = `
 "USAGE
-  ash install <npm-module> <block>
+  ash install [--dev] <npm-module> <block>
   ash install --help
 
-Install an npm package into one block
+Add a dependency to one block
 
 FLAGS
-  -h --help  Print help information and exit
+     [--dev]  Add it to devDependencies: only the block's own build and tests use it
+  -h  --help  Print help information and exit
 
 ARGUMENTS
-  npm-module  npm package to install
+  npm-module  npm package, as name or name@range; or a block of this universe, by its package name
   block       Block that depends on it, as library.block
 "
 `;

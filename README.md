@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, `ash graph`, `ash test`, and `ash build` work. Every other command parses its arguments and exits with `not implemented yet`.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, `ash graph`, `ash test`, `ash build`, and `ash install` work; `ash ship --scratch` does not yet.
 
 ## Getting started from a fresh clone
 
@@ -141,6 +141,16 @@ Rerun `ash init` whenever you create, add, or remove a block, or change a block'
 - Vite serves block source directly, with hot reload. Add `resolve: { dedupe: ['react', 'react-dom'] }` to `vite.config`, or a production build carries a second React; `ash init` warns when the app's React is not the one react-client blocks are built for (`^19.3.0`).
 - Node 24 runs the server and its blocks as TypeScript, with no build step: `node --watch src/server/main.ts` restarts when a block changes. Node only strips types, so blocks the server imports can't use `enum`, `namespace`, or parameter properties; set `"erasableSyntaxOnly": true` in the server's tsconfig to catch them.
 - Your editor gets each block's kind settings through a generated `blocks/tsconfig.json`, so a `shared` block shows `console` as an error.
+
+Add a dependency to a block with `ash install`, rather than by editing its `package.json`:
+
+```
+ash install ws game.server              # a caret range on ws's newest stable release
+ash install --dev fast-check game.rules # only the block's own tests use it
+ash install @acme/game.rules game.server  # a block of the universe: pinned exactly
+```
+
+It picks the newest stable version that is at least a day old, since pnpm holds back newer ones, and refuses what the block's env already provides, like React for a react-client block. A block of the universe is pinned at the version ship will use: the one in your workspace, or its newest published version, provided the kinds allow it (a react-client block can't pin a node block). Then it brings the harness up to date, so the block can use the package right away.
 
 A block only says what it pins; its version comes from shipping. A pin on another block in the workspace is linked to that block's source when it names the block's base version (or, for a block not shipped yet, its first version, `0.0.1`); any other version installs from your registry. Blocks created before ash wrote `"type": "module"` into new ones need it added, or Node warns about every file. After a fresh clone, run `ash init` before or after `pnpm install`; the links work once both have run. The app must install with pnpm: npm has no `link:` entries, so npm and yarn apps are not supported yet.
 

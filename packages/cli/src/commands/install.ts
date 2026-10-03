@@ -1,19 +1,97 @@
+import {
+  AshError,
+  installDependency,
+  parseBlockRef,
+  refreshHarness,
+  resolveUniverse,
+  resolveWorkspace,
+  universeRegistry,
+} from '@ashlar/core'
 import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
-import { notImplemented } from '../not-implemented.ts'
+import { expected, write } from '../expected.ts'
 
-// Spec D1, D2.
+interface InstallFlags {
+  readonly dev?: boolean
+}
+
+// Spec D1, D3, K9. Adds a dependency to one workspace block, then brings
+// the harness up to date so the block can use it right away.
 export const installCommand = buildCommand({
-  func(this: AshContext, _flags: {}, _npmModule: string, _block: string) {
-    return notImplemented('install')
+  func(
+    this: AshContext,
+    flags: InstallFlags,
+    npmModule: string,
+    blockArg: string,
+  ) {
+    return expected(async () => {
+      const universe = await resolveUniverse({
+        cwd: this.cwd,
+        configDir: this.configDir,
+      })
+      const workspace = await resolveWorkspace({ cwd: this.cwd, universe })
+      const ref = parseBlockRef(blockArg, universe.config.scope)
+      if (ref.type === 'library') {
+        throw new AshError(
+          `"${blockArg}" is a library. Name one of its blocks, as ${ref.library}.<block>.`,
+        )
+      }
+      if (ref.version) {
+        throw new AshError(
+          `"${blockArg}": install changes the block in this workspace, so leave off @${ref.version}`,
+        )
+      }
+      const registry = universeRegistry(universe, this.exec)
+      const installed = await installDependency({
+        workspace,
+        universe,
+        envs: this.envs,
+        exec: this.exec,
+        registry,
+        block: ref,
+        spec: npmModule,
+        dev: flags.dev ?? false,
+      })
+      const key = `${ref.library}.${ref.block}`
+      write(
+        this,
+        `Added ${installed.name} ${installed.range} to ${key}'s ${installed.field}${
+          installed.previous === undefined
+            ? ''
+            : `, where it was ${installed.previous}`
+        }`,
+      )
+      if (installed.note) write(this, `  ${installed.note}`)
+      const { installed: harness, plan } = await refreshHarness({
+        workspace,
+        universe,
+        envs: this.envs,
+        registry,
+        exec: this.exec,
+      })
+      if (harness) write(this, 'Installed it in the workspace harness.')
+      for (const problem of [...plan.kindProblems, ...plan.problems]) {
+        write(this, `  problem: ${problem}`)
+      }
+    })
   },
   parameters: {
+    flags: {
+      dev: {
+        kind: 'boolean',
+        brief:
+          "Add it to devDependencies: only the block's own build and tests use it",
+        optional: true,
+        withNegated: false,
+      },
+    },
     positional: {
       kind: 'tuple',
       parameters: [
         {
           placeholder: 'npm-module',
-          brief: 'npm package to install',
+          brief:
+            'npm package, as name or name@range; or a block of this universe, by its package name',
           parse: String,
         },
         {
@@ -24,5 +102,5 @@ export const installCommand = buildCommand({
       ],
     },
   },
-  docs: { brief: 'Install an npm package into one block' },
+  docs: { brief: 'Add a dependency to one block' },
 })
