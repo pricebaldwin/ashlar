@@ -10,13 +10,18 @@ import type { AshContext } from '../context.ts'
 import { expected, write } from '../expected.ts'
 import { reportAppLinks } from '../harness-output.ts'
 
-// Spec W1-W3, W7. No flags: the universe is the one `ash setup` recorded
-// (V6, V7), so a workspace never has to be told where it is. At a workspace
+interface InitFlags {
+  readonly library?: string
+}
+
+// Spec W1-W3, W7. The universe is the one `ash setup` recorded (V6, V7), so
+// a workspace never has to be told where it is. `--library` sets the library
+// `.block` means a block in (W2, U8), here or on a rerun. At a workspace
 // root, it also brings the harness up to date and links the workspace's
 // blocks into the app there, so rerunning it after create, add, or update is
 // how an app sees new blocks.
 export const initCommand = buildCommand({
-  func(this: AshContext) {
+  func(this: AshContext, flags: InitFlags) {
     return expected(async () => {
       const universe = await resolveUniverse({
         cwd: this.cwd,
@@ -25,14 +30,21 @@ export const initCommand = buildCommand({
       const { workspace, created } = await initWorkspace({
         dir: this.cwd,
         universe,
+        library: flags.library,
       })
-      const { scope } = workspace.config
+      const { scope, library } = workspace.config
       write(
         this,
         created
           ? `Created a workspace for ${scope} at ${workspace.root}`
           : `Already a workspace for ${scope} at ${workspace.root}`,
       )
+      if (library) {
+        write(
+          this,
+          `Default library: ${library}, so .<block> means ${library}.<block>`,
+        )
+      }
       const harness = await refreshHarness({
         workspace,
         universe,
@@ -44,12 +56,23 @@ export const initCommand = buildCommand({
       if (created) {
         write(
           this,
-          'Next: ash create <template> <library>.<block> (ash template list shows the templates)',
+          `Next: ash create <template> ${library ? '' : '<library>'}.<block> (ash template list shows the templates)`,
         )
       }
     })
   },
-  parameters: {},
+  parameters: {
+    flags: {
+      library: {
+        kind: 'parsed',
+        parse: String,
+        placeholder: 'library',
+        brief:
+          'Library a leading-dot block is in, so .hello means <library>.hello',
+        optional: true,
+      },
+    },
+  },
   docs: {
     brief:
       'Set up the current directory as a workspace, or bring its harness up to date',

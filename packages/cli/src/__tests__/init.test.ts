@@ -35,6 +35,51 @@ describe('ash init', () => {
     expect(result.stdout).toBe(`Already a workspace for @acme at ${cwd}\n`)
   })
 
+  describe('--library', () => {
+    async function withLibraries() {
+      const universe = await makeUniverse({
+        scope: '@acme',
+        libraries: ['smoke', 'ui'],
+      })
+      const configDir = await tempDir()
+      await updateUserConfig(configDir, { universe: universe.root })
+      return { configDir, cwd: await tempDir() }
+    }
+
+    it('records a default library for .block', async () => {
+      const opts = await withLibraries()
+      const result = await runAsh(['init', '--library', 'smoke'], opts)
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toBe(
+        `Created a workspace for @acme at ${opts.cwd}\nDefault library: smoke, so .<block> means smoke.<block>\nNext: ash create <template> .<block> (ash template list shows the templates)\n`,
+      )
+      expect(
+        JSON.parse(
+          await readFile(join(opts.cwd, '.ashlar', 'workspace.json'), 'utf8'),
+        ),
+      ).toEqual({ scope: '@acme', library: 'smoke', bases: {} })
+    })
+
+    it('sets or changes it in an existing workspace, and keeps it', async () => {
+      const opts = await withLibraries()
+      await runAsh(['init'], opts)
+      await runAsh(['init', '--library', 'smoke'], opts)
+      const changed = await runAsh(['init', '--library', 'ui'], opts)
+      expect(changed.stdout).toBe(
+        `Already a workspace for @acme at ${opts.cwd}\nDefault library: ui, so .<block> means ui.<block>\n`,
+      )
+      const rerun = await runAsh(['init'], opts)
+      expect(rerun.stdout).toContain('Default library: ui')
+    })
+
+    it('needs the library to exist', async () => {
+      const opts = await withLibraries()
+      const result = await runAsh(['init', '--library', 'games'], opts)
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toContain('no library named "games"')
+    })
+  })
+
   it('refuses inside the universe', async () => {
     const { universe, configDir } = await setUp()
     const result = await runAsh(['init'], { cwd: universe.root, configDir })

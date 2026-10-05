@@ -73,6 +73,58 @@ describe('initWorkspace', () => {
       'already has a blocks/ directory',
     )
   })
+
+  describe('with a default library', () => {
+    it('records it after the scope', async () => {
+      const universe = await makeUniverse({ scope: '@acme', libraries: ['ui'] })
+      const dir = await tempDir()
+      const { workspace } = await initWorkspace({
+        dir,
+        universe,
+        library: 'ui',
+      })
+      expect(workspace.config.library).toBe('ui')
+      const file = await readFile(workspaceFile(dir), 'utf8')
+      expect(Object.keys(JSON.parse(file))).toEqual([
+        'scope',
+        'library',
+        'bases',
+      ])
+    })
+
+    it('needs the library to exist, and writes nothing without it', async () => {
+      const universe = await makeUniverse()
+      const dir = await tempDir()
+      await expect(
+        initWorkspace({ dir, universe, library: 'ui' }),
+      ).rejects.toThrow('no library named "ui"')
+      await expect(readFile(workspaceFile(dir))).rejects.toThrow('ENOENT')
+    })
+
+    it('sets or changes it on a rerun, keeping bases and unknown keys', async () => {
+      const universe = await makeUniverse({ libraries: ['ui', 'forms'] })
+      const dir = await tempDir()
+      const { workspace } = await initWorkspace({ dir, universe })
+      await recordBases(workspace, { 'ui.button': '1.0.0' })
+      const file = workspaceFile(dir)
+      const raw = JSON.parse(await readFile(file, 'utf8'))
+      await writeFile(file, JSON.stringify({ ...raw, later: true }))
+
+      const set = await initWorkspace({ dir, universe, library: 'ui' })
+      expect(set.created).toBe(false)
+      expect(set.workspace.config.library).toBe('ui')
+      const changed = await initWorkspace({ dir, universe, library: 'forms' })
+      expect(changed.workspace.config.library).toBe('forms')
+      const kept = await initWorkspace({ dir, universe })
+      expect(kept.workspace.config.library).toBe('forms')
+      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+        scope: '@test',
+        library: 'forms',
+        bases: { 'ui.button': '1.0.0' },
+        later: true,
+      })
+    })
+  })
 })
 
 describe('resolveWorkspace', () => {
@@ -111,6 +163,10 @@ describe('resolveWorkspace', () => {
     await expect(
       resolveWorkspace({ cwd: workspace.root, universe }),
     ).rejects.toThrow(`${file} is not valid JSON`)
+    await writeFile(file, '{"scope": "@test", "library": "UI", "bases": {}}')
+    await expect(
+      resolveWorkspace({ cwd: workspace.root, universe }),
+    ).rejects.toThrow(`${file}: "library" must be a library name, like "ui"`)
   })
 })
 

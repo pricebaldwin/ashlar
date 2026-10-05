@@ -4,7 +4,7 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 
 ## Spec and model
 
-- `docs/spec.md` (v1.7) is the source of truth. IDs like `S5` or `E2` refer to it; each core module's header lists the IDs it covers. Spec section 11 lists what changed in each version, back to the v1.0 draft, which used "uxiom" for block.
+- `docs/spec.md` (v1.8) is the source of truth. IDs like `S5` or `E2` refer to it; each core module's header lists the IDs it covers. Spec section 11 lists what changed in each version, back to the v1.0 draft, which used "uxiom" for block.
 - The spec is not committed (it carries the author's own scope and hosts), so a fresh clone has no `docs/`. Ask for it rather than guessing what an ID means.
 - An **env** defaults at the universe and can be overridden per library and per block. It offers **kinds** (`node`, ...), and each kind's lifecycle steps are lists of **tasks**. Core decides which blocks run and in what order; the env decides how one block is processed.
 
@@ -36,6 +36,7 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 - Pin toolchain versions that are at least a day old (`npm view <pkg> time`). pnpm's minimum release age does not protect the env's pins: in the isolated install it accepts a newer exact version and writes a `minimumReleaseAgeExclude` into the work dir. This repo's own lockfile is guarded (an install fails with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`); don't add an exclusion to `pnpm-workspace.yaml` to get a fresh release in.
 - Not built on purpose: `react-server` (spec section 8), and a Vite library build for `react-client`. react-client builds with tsc and `checkImports` refuses CSS imports, because tsc would not copy the CSS and the package would ship broken. CSS support means a bundler step, which is a new kind or env version.
 - Stories are not a kind's lifecycle step (`Kind` has `build` and `test` only). Storybook belongs to the workspace setup of an env that offers React kinds, generated into `.ashlar/harness/preview/` (W3). react-client's template writes a first story (`stories/greeting.stories.tsx`); a block with none gets none generated, since one for a component with required props renders broken (open question 9).
+- A workspace may name a default library (`ash init --library`, W2), and `parseBlockRef` takes it as a third argument, so `.block` is a block in it (U8). Every command that resolves a workspace passes `workspace.config.library`; `ash graph`, which runs anywhere, reads the workspace only for a leading dot, and `ash install` turns a `.block` module into its package name. A bare name stays a library on purpose: making it a block of the default would give one command two meanings, in and out of the workspace. No flag removes a default yet; deleting `"library"` from `workspace.json` does.
 - `shared` compiles against the language alone (`lib: ES2022`, no `types`), so `process`, `console`, timers, and `URL` are compile errors. That holds only as far as its dependencies' types allow: one that references Node's types brings them back (open question 13).
 
 ## Architecture
@@ -57,7 +58,7 @@ Ashlar (`ash`), a pnpm monorepo. Setup, commands, and package layout are in `REA
 - Paths from flags and answers go through `resolvePath`, or `~/x` becomes a directory literally named `~`.
 - Expected failures: core throws `AshError`, and each command wraps its body in `expected()`, which returns it as an `Error` (exit 1). Anything else is a bug and keeps its stack. Stricli usage errors exit 251 (unknown command) and 252 (bad argument).
 - Find the universe with `resolveUniverse({ cwd, configDir })`, never by assuming the cwd, and the workspace with `resolveWorkspace({ cwd, universe })`. Only `ash setup` writes the user config. A workspace records the universe's scope, not its path: V7 allows several checkouts, and the scope is unique (V6).
-- Blocks are written `library.block` on the command line and parsed with `parseBlockRef` (U8). The path form `library/block` is refused, not accepted as an alias.
+- Blocks are written `library.block` on the command line and parsed with `parseBlockRef` (U8), passing the workspace's default library wherever a workspace is resolved, so `.block` works in every command. The path form `library/block` is refused, not accepted as an alias.
 
 ## Processes, git, registries
 

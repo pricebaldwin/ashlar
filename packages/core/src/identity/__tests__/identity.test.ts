@@ -59,6 +59,39 @@ describe('parseBlockRef', () => {
       expect(formatBlockRef(parseBlockRef(text, '@acme'))).toBe(text)
     }
   })
+
+  describe('with a default library', () => {
+    const inDefault: [string, BlockRef][] = [
+      ['.button', { type: 'block', library: 'ui', block: 'button' }],
+      [
+        '.button@1.0.3',
+        { type: 'block', library: 'ui', block: 'button', version: '1.0.3' },
+      ],
+      ['  .button  ', { type: 'block', library: 'ui', block: 'button' }],
+      ['forms', { type: 'library', library: 'forms' }],
+      ['forms.field', { type: 'block', library: 'forms', block: 'field' }],
+    ]
+    it.each(inDefault)('reads %s', (text, ref) => {
+      expect(parseBlockRef(text, '@acme', 'ui')).toEqual(ref)
+    })
+
+    const refused: [string, string][] = [
+      ['.', 'lowercase letters'],
+      ['.Button', 'lowercase letters'],
+      ['.button.extra', 'lowercase letters'],
+      ['.button@1.0', 'versions are exact'],
+      ['@acme/.button', 'lowercase letters'],
+    ]
+    it.each(refused)('refuses %j', (text, why) => {
+      expect(() => parseBlockRef(text, '@acme', 'ui')).toThrow(why)
+    })
+  })
+
+  it('refuses a leading dot without a default library', () => {
+    expect(() => parseBlockRef('.button', '@acme')).toThrow(
+      '".button": a leading dot means a block in the workspace\'s default library, and there is none here. Set one with `ash init --library <library>`, or write the block as library.button.',
+    )
+  })
 })
 
 describe('bumpVersion', () => {

@@ -21,7 +21,11 @@ export const addCommand = buildCommand({
         configDir: this.configDir,
       })
       const workspace = await resolveWorkspace({ cwd: this.cwd, universe })
-      const ref = parseBlockRef(block, universe.config.scope)
+      const ref = parseBlockRef(
+        block,
+        universe.config.scope,
+        workspace.config.library,
+      )
       const { added, skipped } = await addBlocks({ workspace, universe, ref })
       for (const b of added) {
         write(

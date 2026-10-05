@@ -1,11 +1,13 @@
 import {
   AshError,
   installDependency,
+  packageName,
   parseBlockRef,
   refreshHarness,
   resolveUniverse,
   resolveWorkspace,
   universeRegistry,
+  type Workspace,
 } from '@ashlar/core'
 import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
@@ -31,7 +33,11 @@ export const installCommand = buildCommand({
         configDir: this.configDir,
       })
       const workspace = await resolveWorkspace({ cwd: this.cwd, universe })
-      const ref = parseBlockRef(blockArg, universe.config.scope)
+      const ref = parseBlockRef(
+        blockArg,
+        universe.config.scope,
+        workspace.config.library,
+      )
       if (ref.type === 'library') {
         throw new AshError(
           `"${blockArg}" is a library. Name one of its blocks, as ${ref.library}.<block>.`,
@@ -50,7 +56,7 @@ export const installCommand = buildCommand({
         exec: this.exec,
         registry,
         block: ref,
-        spec: npmModule,
+        spec: dependencySpec(npmModule, universe.config.scope, workspace),
         dev: flags.dev ?? false,
       })
       const key = `${ref.library}.${ref.block}`
@@ -97,7 +103,7 @@ export const installCommand = buildCommand({
         {
           placeholder: 'npm-module',
           brief:
-            'npm package, as name or name@range; or a block of this universe, by its package name',
+            'npm package, as name or name@range; or a block of this universe, by its package name or as .block',
           parse: String,
         },
         {
@@ -110,3 +116,17 @@ export const installCommand = buildCommand({
   },
   docs: { brief: 'Add a dependency to one block' },
 })
+
+// A block of the default library, as .block (U8), installs by its package
+// name. No npm package name starts with a dot, so nothing else is taken.
+function dependencySpec(
+  text: string,
+  scope: string,
+  workspace: Workspace,
+): string {
+  if (!text.trim().startsWith('.')) return text
+  const ref = parseBlockRef(text, scope, workspace.config.library)
+  if (ref.type === 'library') return text
+  const name = packageName(scope, ref.library, ref.block)
+  return ref.version ? `${name}@${ref.version}` : name
+}

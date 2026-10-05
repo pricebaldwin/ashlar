@@ -56,7 +56,7 @@ FLAGS
 
 ARGUMENTS
   [template]  Template to start from: a kind of its env (like node) or one of the universe's; asked when left out
-  [block]     New block, as library.block; asked when left out
+  [block]     New block, as library.block, or .block in the default library; asked when left out
 "
 `;
 
@@ -71,19 +71,20 @@ FLAGS
   -h --help  Print help information and exit
 
 ARGUMENTS
-  [block]  library.block[@version], or a library for its blocks; every block by default
+  [block]  library.block[@version] or .block, or a library for its blocks; every block by default
 "
 `;
 
 exports[`app > keeps the documented surface stable > ash init 1`] = `
 "USAGE
-  ash init
+  ash init [--library library]
   ash init --help
 
 Set up the current directory as a workspace, or bring its harness up to date
 
 FLAGS
-  -h --help  Print help information and exit
+     [--library]  Library a leading-dot block is in, so .hello means <library>.hello
+  -h  --help      Print help information and exit
 "
 `;
 
@@ -99,7 +100,7 @@ FLAGS
   -h  --help  Print help information and exit
 
 ARGUMENTS
-  npm-module  npm package, as name or name@range; or a block of this universe, by its package name
+  npm-module  npm package, as name or name@range; or a block of this universe, by its package name or as .block
   block       Block that depends on it, as library.block
 "
 `;

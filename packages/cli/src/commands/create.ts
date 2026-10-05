@@ -35,7 +35,11 @@ export const createCommand = buildCommand({
           ? [undefined, first]
           : [first, second]
       const target = async (text: string): Promise<NewBlock> => {
-        const ref = parseBlockRef(text, universe.config.scope)
+        const ref = parseBlockRef(
+          text,
+          universe.config.scope,
+          workspace.config.library,
+        )
         if (ref.type === 'library') {
           throw new AshError(
             `"${text}" is a library. Name the new block as ${ref.library}.<block>.`,
@@ -54,7 +58,9 @@ export const createCommand = buildCommand({
           block: ref.block,
         })
       }
-      const block = await target(blockArg ?? (await askBlock(this, target)))
+      const block = await target(
+        blockArg ?? (await askBlock(this, target, workspace.config.library)),
+      )
       const template = templateArg ?? (await askTemplate(this, universe, block))
       const created = await createBlock({
         workspace,
@@ -91,7 +97,8 @@ export const createCommand = buildCommand({
         },
         {
           placeholder: 'block',
-          brief: 'New block, as library.block; asked when left out',
+          brief:
+            'New block, as library.block, or .block in the default library; asked when left out',
           parse: String,
           optional: true,
         },
@@ -110,17 +117,23 @@ export const createCommand = buildCommand({
 async function askBlock(
   ctx: AshContext,
   target: (text: string) => Promise<NewBlock>,
+  library: string | undefined,
 ): Promise<string> {
   if (!ctx.interactive) {
     throw new AshError(
-      'the block is required when not running interactively: ash create <template> <library>.<block>',
+      `the block is required when not running interactively: ash create <template> ${library ? '' : '<library>'}.<block>`,
     )
   }
   const valid = check(target)
-  return ctx.prompt.text('New block, as library.block?', {
-    validate: (answer) =>
-      answer ? valid(answer) : 'Enter the new block, like smoke.hello',
-  })
+  return ctx.prompt.text(
+    library
+      ? `New block, as library.block or .block for ${library}?`
+      : 'New block, as library.block?',
+    {
+      validate: (answer) =>
+        answer ? valid(answer) : 'Enter the new block, like smoke.hello',
+    },
+  )
 }
 
 async function askTemplate(

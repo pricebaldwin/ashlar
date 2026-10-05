@@ -1,8 +1,8 @@
 // A workspace: any directory set up with `ash init`, where blocks are made
 // and changed as source under blocks/<library>/<block>/. Its
-// .ashlar/workspace.json records the universe's scope, as a guard, and the
-// base version of each block. It never records where the universe is: that
-// comes from the user config (V7). Spec W1-W8.
+// .ashlar/workspace.json records the universe's scope, as a guard, the base
+// version of each block, and optionally a default library. It never records
+// where the universe is: that comes from the user config (V7). Spec W1-W8.
 
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -35,6 +35,9 @@ export const BLOCKS_DIR = 'blocks'
 
 export interface WorkspaceConfig {
   readonly scope: string
+  // The library `.block` names a block in on the command line (U8), set by
+  // `ash init --library`. Absent from the file when unset.
+  readonly library?: string
   // library.block to the universe version it came from (spec W6).
   readonly bases: Readonly<Record<string, string>>
   // Blocks a merge left conflicts in (S5), by library.block. Ship refuses
@@ -76,9 +79,15 @@ export function parseWorkspaceConfig(
 ): WorkspaceConfig {
   const bad = (why: string) => new AshError(`${source}: ${why}`)
   if (!isRecord(raw)) throw bad('expected a JSON object')
-  const { scope, bases } = raw
+  const { scope, library, bases } = raw
   if (typeof scope !== 'string' || !isValidScope(scope)) {
     throw bad('"scope" must be the universe\'s npm scope, like "@acme"')
+  }
+  if (
+    library !== undefined &&
+    (typeof library !== 'string' || !isValidName(library))
+  ) {
+    throw bad('"library" must be a library name, like "ui"')
   }
   if (!isRecord(bases)) {
     throw bad('"bases" must map library.block to a version')
@@ -110,6 +119,7 @@ export function parseWorkspaceConfig(
   }
   return {
     scope,
+    ...(library === undefined ? {} : { library }),
     bases: bases as Record<string, string>,
     merging: merging as Record<string, Merging>,
   }
@@ -159,24 +169,34 @@ function checkScope(workspace: Workspace, universe: Universe): void {
 }
 
 // Makes `dir` a workspace for the universe (spec W1, W7). Rerunning it at a
-// workspace root changes nothing. Refuses inside a universe (L3), inside
-// another workspace, and next to a blocks/ that isn't a workspace's (W3).
+// workspace root changes nothing but the default library, when one is given
+// (W2). Refuses inside a universe (L3), inside another workspace, next to a
+// blocks/ that isn't a workspace's (W3), and a library the universe lacks.
 export async function initWorkspace(opts: {
   readonly dir: string
   readonly universe: Universe
+  readonly library?: string
 }): Promise<{ readonly workspace: Workspace; readonly created: boolean }> {
   const dir = resolve(opts.dir)
+  const { library } = opts
   const universeRoot = await findUniverseRoot(dir)
   if (universeRoot) {
     throw new AshError(
       `${dir} is inside the universe at ${universeRoot}. Make a workspace outside it, and ship changes back.`,
     )
   }
+  if (library !== undefined) await findLibrary(opts.universe, library)
   const existing = await findWorkspaceRoot(dir)
   if (existing === dir) {
     const workspace = await loadWorkspace(dir)
     checkScope(workspace, opts.universe)
-    return { workspace, created: false }
+    return {
+      workspace:
+        library === undefined || library === workspace.config.library
+          ? workspace
+          : await recordLibrary(workspace, library),
+      created: false,
+    }
   }
   if (existing) {
     throw new AshError(`${dir} is inside the workspace at ${existing}`)
@@ -187,12 +207,31 @@ export async function initWorkspace(opts: {
     )
   }
   const scope = opts.universe.config.scope
+  const named = library === undefined ? {} : { library }
   await mkdir(join(dir, WORKSPACE_DIR), { recursive: true })
-  await writeJson(workspaceFile(dir), { scope, bases: {} })
+  await writeJson(workspaceFile(dir), { scope, ...named, bases: {} })
   return {
-    workspace: { root: dir, config: { scope, bases: {}, merging: {} } },
+    workspace: {
+      root: dir,
+      config: { scope, ...named, bases: {}, merging: {} },
+    },
     created: true,
   }
+}
+
+// Sets the default library, right after the scope, keeping every other key.
+async function recordLibrary(
+  workspace: Workspace,
+  library: string,
+): Promise<Workspace> {
+  const file = workspaceFile(workspace.root)
+  const {
+    scope,
+    library: _old,
+    ...rest
+  } = (await readJson(file)) as Record<string, unknown>
+  await writeJson(file, { scope, library, ...rest })
+  return { root: workspace.root, config: { ...workspace.config, library } }
 }
 
 export interface WorkspaceBlock {

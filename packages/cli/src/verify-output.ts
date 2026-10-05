@@ -93,7 +93,9 @@ function runFast(
       configDir: ctx.configDir,
     })
     const workspace = await resolveWorkspace({ cwd: ctx.cwd, universe })
-    const select = blocks.map((b) => parseBlockRef(b, universe.config.scope))
+    const select = blocks.map((b) =>
+      parseBlockRef(b, universe.config.scope, workspace.config.library),
+    )
     const { plan, ran, failures } = await runHarness({
       workspace,
       universe,
@@ -148,7 +150,9 @@ function runIsolated(
       configDir: ctx.configDir,
     })
     const workspace = await resolveWorkspace({ cwd: ctx.cwd, universe })
-    const select = blocks.map((b) => parseBlockRef(b, universe.config.scope))
+    const select = blocks.map((b) =>
+      parseBlockRef(b, universe.config.scope, workspace.config.library),
+    )
     const plan = await verifyShip({
       workspace,
       universe,

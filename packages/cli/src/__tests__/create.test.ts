@@ -61,6 +61,30 @@ describe('ash create', () => {
     expect(result.stderr).toContain(why)
   })
 
+  it("creates .block in the workspace's default library", async () => {
+    const { opts } = await setUp()
+    expect((await runAsh(['init', '--library', 'smoke'], opts)).exitCode).toBe(
+      0,
+    )
+    const result = await runAsh(['create', 'node', '.hello'], opts)
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain(
+      'Created @acme/smoke.hello at blocks/smoke/hello',
+    )
+    // A lone .block is the block, as any argument with a dot is.
+    const lone = await runAsh(['create', '.world'], opts)
+    expect(lone.stderr).toContain('ash create <template> smoke.world')
+  })
+
+  it('refuses .block without a default library', async () => {
+    const { opts } = await setUp()
+    const result = await runAsh(['create', 'node', '.hello'], opts)
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain(
+      "a leading dot means a block in the workspace's default library, and there is none here",
+    )
+  })
+
   it("creates a block from one of the universe's templates", async () => {
     const { universe, opts } = await setUp()
     const template = join(universe.root, '_templates', 'greeter')

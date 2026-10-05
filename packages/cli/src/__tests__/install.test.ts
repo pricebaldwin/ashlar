@@ -73,6 +73,24 @@ describe('ash install', () => {
     expect(dev.dependencies).toEqual({ 'left-pad': '^1.3.0' })
   })
 
+  it("takes .block for a block of the workspace's default library, on both sides", async () => {
+    const { cwd, ash } = await setUp()
+    await ash('init', '--library', 'smoke')
+    await ash('create', 'node', '.rules')
+    const result = await ash('install', '.rules', '.hello')
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toContain(
+      "Added @acme/smoke.rules 0.0.1 to smoke.hello's dependencies",
+    )
+    const manifest = JSON.parse(
+      await readFile(
+        join(cwd, 'blocks', 'smoke', 'hello', 'package.json'),
+        'utf8',
+      ),
+    )
+    expect(manifest.dependencies).toEqual({ '@acme/smoke.rules': '0.0.1' })
+  })
+
   it('says when it links a block into the app, and that its install is next', async () => {
     const { cwd, ash } = await setUp()
     await writeFile(join(cwd, 'package.json'), '{"name":"game"}\n')

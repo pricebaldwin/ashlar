@@ -2,6 +2,7 @@ import {
   blockKey,
   type BlockVersion,
   findLibrary,
+  findWorkspaceRoot,
   type Graph,
   loadGraph,
   newestVersion,
@@ -9,6 +10,7 @@ import {
   parseBlockRef,
   pinsOf,
   resolveUniverse,
+  resolveWorkspace,
   versionKey,
   versionLabel,
   viewBlock,
@@ -33,7 +35,16 @@ export const graphCommand = buildCommand({
         listBlocks(this, graph, `the universe at ${universe.root}`)
         return
       }
-      const ref = parseBlockRef(block, universe.config.scope)
+      // Runs anywhere, so it reads a workspace only for .block (U8).
+      const workspace =
+        block.trim().startsWith('.') && (await findWorkspaceRoot(this.cwd))
+          ? await resolveWorkspace({ cwd: this.cwd, universe })
+          : undefined
+      const ref = parseBlockRef(
+        block,
+        universe.config.scope,
+        workspace?.config.library,
+      )
       if (ref.type === 'library') {
         await findLibrary(universe, ref.library)
         listBlocks(this, graph, `library ${ref.library}`, ref.library)
@@ -49,7 +60,7 @@ export const graphCommand = buildCommand({
         {
           placeholder: 'block',
           brief:
-            'library.block[@version], or a library for its blocks; every block by default',
+            'library.block[@version] or .block, or a library for its blocks; every block by default',
           parse: String,
           optional: true,
         },

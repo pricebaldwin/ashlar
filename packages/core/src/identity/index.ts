@@ -58,12 +58,24 @@ export function formatBlockRef(ref: BlockRef): string {
 }
 
 // Spec U8. `library.block[@version]`, or the full package name when its scope
-// is this universe's. A bare `library` means every block in it.
-export function parseBlockRef(text: string, scope: string): BlockRef {
+// is this universe's. A bare `library` means every block in it. In a
+// workspace with a default library (W2), `.block[@version]` is a block in it.
+export function parseBlockRef(
+  text: string,
+  scope: string,
+  defaultLibrary?: string,
+): BlockRef {
   const input = text.trim()
   const bad = (why: string) => new AshError(`"${input}": ${why}`)
   let rest = input
-  if (input.startsWith('@')) {
+  if (input.startsWith('.')) {
+    if (defaultLibrary === undefined) {
+      throw bad(
+        `a leading dot means a block in the workspace's default library, and there is none here. Set one with \`ash init --library <library>\`, or write the block as library${input}.`,
+      )
+    }
+    rest = `${defaultLibrary}${input}`
+  } else if (input.startsWith('@')) {
     const slash = input.indexOf('/')
     const given = slash === -1 ? input : input.slice(0, slash)
     if (given !== scope) {

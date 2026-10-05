@@ -108,7 +108,11 @@ export const templateCreateCommand = buildCommand({
       // Before asking anything, so a bad name doesn't waste the answers.
       await checkTemplateName({ universe, envs: this.envs, name, replace })
       const source = async (text: string): Promise<WorkspaceBlock> => {
-        const ref = parseBlockRef(text, universe.config.scope)
+        const ref = parseBlockRef(
+          text,
+          universe.config.scope,
+          workspace.config.library,
+        )
         if (ref.type === 'library') {
           throw new AshError(
             `"${text}" is a library. Name one of its blocks, as ${ref.library}.<block>.`,

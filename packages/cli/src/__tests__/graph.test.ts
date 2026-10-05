@@ -55,6 +55,7 @@ async function setUp() {
   const opts = { cwd: await tempDir(), configDir }
   return {
     universe,
+    opts,
     graph: (...argv: string[]) => runAsh(['graph', ...argv], opts),
   }
 }
@@ -122,6 +123,19 @@ Pinned by:
   @acme/ui.badge@2.0.0
 `)
     }
+  })
+
+  it("reads .block in a workspace's default library, and only there", async () => {
+    const { opts, graph } = await setUp()
+    await runAsh(['init', '--library', 'ui'], opts)
+    const short = await graph('.button@1.0.0')
+    expect(short.stdout).toBe((await graph('ui.button@1.0.0')).stdout)
+    const outside = await runAsh(['graph', '.button'], {
+      ...opts,
+      cwd: await tempDir(),
+    })
+    expect(outside.exitCode).toBe(1)
+    expect(outside.stderr).toContain('there is none here')
   })
 
   it('says when a block has only prereleases', async () => {

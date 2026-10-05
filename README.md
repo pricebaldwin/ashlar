@@ -89,6 +89,20 @@ Not supported yet:
 
 - A pin on a universe block that is not published yet. Ship refuses it before building and says to run `ash publish`.
 
+### Name a default library
+
+A workspace that works mostly in one library can name it, so its blocks are shorter to write:
+
+```
+ash init --library smoke     # in a new directory, or at a workspace root
+ash create node .hello       # smoke.hello
+ash install left-pad .hello
+ash test .hello
+ash ship .hello
+```
+
+A leading dot means a block of the default library wherever a command takes a block, including a block given to `ash install` as the module and `ash graph` run inside the workspace. A bare name still means a whole library (`ash add smoke`), and blocks of other libraries are written in full as before: the default only shortens names and limits nothing. The library must exist. Rerun `ash init --library <other>` to change it; no flag removes it yet, so delete `"library"` from `.ashlar/workspace.json`. Outside a workspace with a default, a leading dot is refused, with a hint.
+
 ### Blocks that depend on a change
 
 A new version of a block replaces the one before it for everything that depends on it. So when you ship a change to `ui.button`, ship also makes a new version of every block whose newest version pins the version it replaces, and of every block pinning one of those, in any library: each is a patch from its newest version with its pins moved to the new versions, built with the same env as before. Ship verifies all of them, dependencies first and each against the new builds before anything is published, and commits them in one commit; if any dependent fails its tests, nothing is shipped. A block pinned to an older version on purpose stays where it is, and ship names it. If your workspace has a copy of a dependent that it moved, an unchanged copy moves along; a changed one stays where it was, and `ash update` merges it onto the new version. `ash graph <block>` shows what a change to it would reach.

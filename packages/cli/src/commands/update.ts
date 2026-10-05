@@ -22,7 +22,9 @@ export const updateCommand = buildCommand({
         configDir: this.configDir,
       })
       const workspace = await resolveWorkspace({ cwd: this.cwd, universe })
-      const select = blocks.map((b) => parseBlockRef(b, universe.config.scope))
+      const select = blocks.map((b) =>
+        parseBlockRef(b, universe.config.scope, workspace.config.library),
+      )
       const { outcomes } = await updateBlocks({
         workspace,
         universe,
