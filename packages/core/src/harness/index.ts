@@ -27,7 +27,7 @@ import { kindPinProblem } from '../deps/index.ts'
 import { type Env, findEnv, findKind, resolveEnv } from '../env/index.ts'
 import { AshError } from '../errors.ts'
 import { type Exec, run } from '../exec/index.ts'
-import { exists, isRecord, readJson } from '../files.ts'
+import { exists, isRecord, isWithin, readJson } from '../files.ts'
 import { loadGraph, pinsOf } from '../graph/index.ts'
 import {
   type BlockRef,
@@ -718,9 +718,8 @@ export async function checkStoriesOutput(
   },
 ): Promise<void> {
   const dir = resolve(outDir)
-  const within = (parent: string) =>
-    dir === parent || dir.startsWith(`${parent}${sep}`)
-  const holds = (child: string) => child.startsWith(`${dir}${sep}`)
+  const within = (parent: string) => isWithin(dir, parent)
+  const holds = (child: string) => child !== dir && isWithin(child, dir)
   const { workspace, universe } = opts
   if (dir === workspace.root || holds(workspace.root)) {
     throw new AshError(

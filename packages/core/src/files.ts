@@ -1,6 +1,7 @@
 // Small file helpers shared by the concerns that read and write JSON configs.
 
 import { access, readFile, writeFile } from 'node:fs/promises'
+import { sep } from 'node:path'
 import { AshError } from './errors.ts'
 
 export async function exists(path: string): Promise<boolean> {
@@ -27,4 +28,9 @@ export async function writeJson(path: string, value: unknown): Promise<void> {
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// Whether `path` is `parent` or inside it. Both must be resolved paths.
+export function isWithin(path: string, parent: string): boolean {
+  return path === parent || path.startsWith(`${parent}${sep}`)
 }
