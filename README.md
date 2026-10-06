@@ -5,7 +5,7 @@
 
 Ashlar keeps small, trusted, versioned units of code ("blocks") in one git repo, the universe, divided into libraries. You change them in disposable workspaces, ship them back with a verified build, and query them as one dependency graph.
 
-Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, `ash graph`, `ash test`, `ash build`, `ash install`, and `ash stories` work; `ash ship --scratch` does not yet.
+Status: second milestone. `ash setup`, `ash config`, `ash library create`, `ash init`, `ash template list`, `ash template create`, `ash create`, `ash add`, `ash update`, `ash ship`, `ash publish`, `ash graph`, `ash test`, `ash build`, `ash app run`, `ash install`, and `ash stories` work; `ash ship --scratch` does not yet.
 
 ## Getting started from a fresh clone
 
@@ -112,12 +112,12 @@ A new version of a block replaces the one before it for everything that depends 
 ```
 ash test                        # every block's tests, in place: fast
 ash test smoke.hello            # one block, and the blocks in this workspace that use it
-ash build                       # type-check every block, in place
+ash build --fast                # type-check every block, in place
 ash test --isolated             # every changed block, exactly as ship would make it
-ash build --isolated            # the same, building without testing
+ash build smoke.hello           # build it (and what depends on it) as ship would, without testing
 ```
 
-Plain `ash test` and `ash build` run in your workspace's harness (see "Use blocks in an app" below), installing it first when needed: each block's tests, or a type check with its kind's compiler settings, against its source in place. They are quick enough to run as you work, they run every block even when one fails, and they refuse to run while a block pins a kind its own kind may not.
+Plain `ash test` and `ash build --fast` run in your workspace's harness (see "Use blocks in an app" below), installing it first when needed: each block's tests, or a type check with its kind's compiler settings, against its source in place. They are quick enough to run as you work, they run every block even when one fails, and they refuse to run while a block pins a kind its own kind may not. Plain `ash build` builds what CI would, so it is never the quick one: every changed block as ship would make it, and in a workspace that holds an app, the app too (see "Build an app the same way everywhere").
 
 `ash test --isolated` does everything `ash ship` does up to the commit: it merges your changes onto the newest versions, gives the blocks that depend on them new versions, and builds and tests each one in isolation, dependencies first. Then it stops. Nothing is committed, published, or written to your workspace, so you can run it as often as you like; a passing `ash ship`, by contrast, makes a version for good. It works from your local copy of the universe without pulling, so `ash ship` may still find more to merge. A merge that conflicts fails without writing markers; `ash update` brings it into your workspace to resolve.
 
@@ -203,6 +203,20 @@ export default {
 ```
 
 Storybook runs it from the harness, so it works as is, but your editor resolves `@storybook/react-vite` from the app: add it to the app's devDependencies, at the version in `.ashlar/harness/preview/package.json`, to type-check this file.
+
+### Build an app the same way everywhere
+
+`ash build` builds what CI would, and CI runs the same command, so a build that passes on your machine passes there:
+
+```
+ash build                  # changed blocks as ship would make them, then the app
+ash build --out ../build   # the same, keeping the capsule, with what the build made
+ash app run deploy         # any of the app's scripts, in order, the same way
+```
+
+First come the changed blocks, built in isolation exactly as ship would make them. Then the app's own `build` script runs in a capsule: a temp copy of the app and its blocks made from the files git would check out, with the harness and the app installed from their committed lockfiles, `--frozen-lockfile`, so nothing resolves anew. Your uncommitted changes go in too, so you can check a build before committing; ash lists them, since CI won't have them until you commit. Files git ignores, `.env.local` among them, never go in, and block files git ignores are named. The scripts get ash's environment, which is how a deploy gets its tokens. The capsule is removed afterward unless you keep it with `--out`, which takes a new or empty directory, or an earlier capsule, outside the workspace.
+
+For that, the app must be a git repo and its own pnpm project, with its own `pnpm-lock.yaml`, and both lockfiles must be committed. `ash build` checks this, and that the app's `package.json` links the blocks as `ash init` would, before it builds anything, so it fails in seconds when something is missing.
 
 ### Templates of your own
 

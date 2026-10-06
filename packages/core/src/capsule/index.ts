@@ -209,10 +209,8 @@ export async function checkCapsule(
       `${workspace.root} has no app: there is no package.json at the workspace root.`,
     )
   }
-  const manifest = await readJson(join(workspace.root, 'package.json'))
-  const scripts =
-    isRecord(manifest) && isRecord(manifest.scripts) ? manifest.scripts : {}
-  const missing = opts.scripts.filter((s) => typeof scripts[s] !== 'string')
+  const scripts = await appScripts(workspace)
+  const missing = opts.scripts.filter((s) => !scripts.includes(s))
   if (missing.length > 0) {
     throw new AshError(
       `The app's package.json has no ${missing.map((s) => `"${s}"`).join(' or ')} script.`,
@@ -246,18 +244,43 @@ export async function checkCapsule(
   return files
 }
 
-// Makes the capsule: checks it, copies the app's files in, and installs the
-// harness and then the app, both frozen. The app's install runs the builds
-// its own pnpm config allows; the harness's runs none.
+// The scripts the app at the workspace root defines, by name.
+export async function appScripts(
+  workspace: Workspace,
+): Promise<readonly string[]> {
+  const manifest = await readJson(join(workspace.root, 'package.json'))
+  const scripts =
+    isRecord(manifest) && isRecord(manifest.scripts) ? manifest.scripts : {}
+  return Object.keys(scripts).filter((s) => typeof scripts[s] === 'string')
+}
+
+// Makes the capsule: checks it, unless `checked` is what checkCapsule just
+// returned, copies the app's files in, and installs the harness and then
+// the app, both frozen. The app's install runs the builds its own pnpm
+// config allows; the harness's runs none.
 export async function prepareCapsule(
   opts: PrepareCapsuleOptions,
+  checked?: AppFiles,
 ): Promise<Capsule> {
-  const { workspace, universe, exec } = opts
-  const files = await checkCapsule(opts)
+  const files = checked ?? (await checkCapsule(opts))
   const root =
     opts.out === undefined
       ? await realpath(await mkdtemp(join(tmpdir(), 'ashlar-app-')))
       : await emptied(resolve(opts.out))
+  try {
+    return await fill(root, files, opts)
+  } catch (error) {
+    await removeCapsule({ root, kept: opts.out !== undefined })
+    throw error
+  }
+}
+
+async function fill(
+  root: string,
+  files: AppFiles,
+  opts: PrepareCapsuleOptions,
+): Promise<Capsule> {
+  const { workspace, universe, exec } = opts
   const source = await realpath(workspace.root)
   for (const path of files.files) {
     const from = join(source, path)

@@ -1,5 +1,6 @@
 import { buildApplication, buildRouteMap } from '@stricli/core'
 import { addCommand } from './commands/add.ts'
+import { appRunCommand } from './commands/app.ts'
 import { buildBlocksCommand } from './commands/build.ts'
 import { configCommand } from './commands/config.ts'
 import { createCommand } from './commands/create.ts'
@@ -20,12 +21,17 @@ import { updateCommand } from './commands/update.ts'
 
 // The command surface from spec section 7. Each command lives in its own
 // module and delegates to @ashlar/core; this file only wires them together.
-// `library` and `template` are route maps, so they can grow subcommands
+// `library`, `template`, and `app` are route maps, so they can grow subcommands
 // (changing a library's env, removing a template) without new top-level
 // names.
 const libraryRoutes = buildRouteMap({
   routes: { create: libraryCreateCommand },
   docs: { brief: 'Create libraries, the slices of a universe' },
+})
+
+const appRoutes = buildRouteMap({
+  routes: { run: appRunCommand },
+  docs: { brief: 'Run the app at the workspace root in a capsule, as CI does' },
 })
 
 const templateRoutes = buildRouteMap({
@@ -44,6 +50,7 @@ export const routes = buildRouteMap({
     add: addCommand,
     install: installCommand,
     build: buildBlocksCommand,
+    app: appRoutes,
     test: testCommand,
     stories: storiesCommand,
     ship: shipCommand,

@@ -20,6 +20,7 @@ describe('app', () => {
       'add',
       'install',
       'build',
+      'app',
       'test',
       'stories',
       'ship',

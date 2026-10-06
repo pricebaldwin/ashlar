@@ -10,8 +10,10 @@ import {
   resolveWorkspace,
   runHarness,
   type ShipPlan,
+  type Universe,
   universeRegistry,
   verifyShip,
+  type Workspace,
 } from '@ashlar/core'
 import type { AshContext } from './context.ts'
 import { expected, write } from './expected.ts'
@@ -137,7 +139,9 @@ function runFast(
     }
     write(
       ctx,
-      `${steps === 'test' ? 'Tested' : 'Type-checked'} ${count} in place. ash ${steps} --isolated ${steps === 'test' ? 'tests' : 'builds'} what ship would make.`,
+      steps === 'test'
+        ? `Tested ${count} in place. ash test --isolated tests what ship would make.`
+        : `Type-checked ${count} in place. ash build builds what ship would make, and the app.`,
     )
   })
 }
@@ -153,46 +157,61 @@ function runIsolated(
       configDir: ctx.configDir,
     })
     const workspace = await resolveWorkspace({ cwd: ctx.cwd, universe })
-    const select = blocks.map((b) =>
-      parseBlockRef(b, universe.config.scope, workspace.config.library),
-    )
-    const plan = await verifyShip({
-      workspace,
-      universe,
-      envs: ctx.envs,
-      exec: ctx.exec,
-      registry: universeRegistry(universe, ctx.exec),
-      select,
-      steps,
-      onEvent: (event) => {
-        if (event.type === 'planned') {
-          for (const line of describePlanned(event.plan, 'check')) {
-            write(ctx, line)
-          }
-        } else if (event.type === 'verify-start') {
-          write(ctx, describeVerifyStart(event.item))
-        } else {
-          writeTaskEvent(ctx, event)
-        }
-      },
-    })
-    if (plan.items.length === 0) {
-      write(
-        ctx,
-        plan.unchanged.length + plan.caughtUp.length > 0
-          ? `Nothing to ${steps}: every block matches its base.`
-          : `Nothing to ${steps}: this workspace has no blocks yet. Start one with \`ash create\`.`,
-      )
-      return
-    }
-    const done = steps === 'test' ? 'Built and tested' : 'Built'
-    write(
-      ctx,
-      `${done} ${plan.items.map((i) => i.label).join(', ')} in isolation, as they would ship. Nothing was committed or published.`,
-    )
-    write(
-      ctx,
-      'That is against your local universe: ash ship pulls first, so it may merge further.',
-    )
+    await verifyIsolated(ctx, steps, { workspace, universe, blocks })
   })
+}
+
+// What ship would make of the chosen blocks, every changed one with none
+// named, verified in isolation and reported; it writes nothing.
+export async function verifyIsolated(
+  ctx: AshContext,
+  steps: 'build' | 'test',
+  opts: {
+    readonly workspace: Workspace
+    readonly universe: Universe
+    readonly blocks: readonly string[]
+  },
+): Promise<void> {
+  const { workspace, universe, blocks } = opts
+  const select = blocks.map((b) =>
+    parseBlockRef(b, universe.config.scope, workspace.config.library),
+  )
+  const plan = await verifyShip({
+    workspace,
+    universe,
+    envs: ctx.envs,
+    exec: ctx.exec,
+    registry: universeRegistry(universe, ctx.exec),
+    select,
+    steps,
+    onEvent: (event) => {
+      if (event.type === 'planned') {
+        for (const line of describePlanned(event.plan, 'check')) {
+          write(ctx, line)
+        }
+      } else if (event.type === 'verify-start') {
+        write(ctx, describeVerifyStart(event.item))
+      } else {
+        writeTaskEvent(ctx, event)
+      }
+    },
+  })
+  if (plan.items.length === 0) {
+    write(
+      ctx,
+      plan.unchanged.length + plan.caughtUp.length > 0
+        ? `Nothing to ${steps}: every block matches its base.`
+        : `Nothing to ${steps}: this workspace has no blocks yet. Start one with \`ash create\`.`,
+    )
+    return
+  }
+  const done = steps === 'test' ? 'Built and tested' : 'Built'
+  write(
+    ctx,
+    `${done} ${plan.items.map((i) => i.label).join(', ')} in isolation, as they would ship. Nothing was committed or published.`,
+  )
+  write(
+    ctx,
+    'That is against your local universe: ash ship pulls first, so it may merge further.',
+  )
 }

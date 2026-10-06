@@ -119,12 +119,12 @@ describe('ash test --isolated', () => {
   })
 })
 
-describe('ash build --isolated', () => {
+describe('ash build', () => {
   it('builds what ship would make without testing it', async () => {
     const { ash, index, snapshot } = await setUp()
     await writeFile(index, lines('// HELLO', 'a', 'b', 'c', 'end'))
     const before = await snapshot()
-    const result = await ash('build', '--isolated', 'smoke.hello')
+    const result = await ash('build', 'smoke.hello')
     expect(result.exitCode).toBe(0)
     expect(result.stdout).not.toContain('  test\n')
     expect(result.stdout).toContain(
@@ -150,11 +150,11 @@ describe('ash test, in place', () => {
       ].join('\n'),
     )
     // The harness is up to date now, so it isn't installed again.
-    expect((await ash('build')).stdout).toBe(
+    expect((await ash('build', '--fast')).stdout).toBe(
       [
         `Checking @acme/smoke.hello (node, ${TEST_ENV_ID})`,
         '  build',
-        'Type-checked 1 block in place. ash build --isolated builds what ship would make.',
+        'Type-checked 1 block in place. ash build builds what ship would make, and the app.',
         '',
       ].join('\n'),
     )
@@ -197,7 +197,7 @@ describe('ash test and build in place, with the default env', () => {
 
     const index = join(cwd, 'blocks', 'game', 'rules', 'src', 'index.ts')
     await writeFile(index, `${await readFile(index, 'utf8')}console.log(1)\n`)
-    const failed = await ash('build')
+    const failed = await ash('build', '--fast')
     expect(failed.exitCode).toBe(1)
     expect(failed.stderr).toContain("error TS2584: Cannot find name 'console'")
   }, 300_000)

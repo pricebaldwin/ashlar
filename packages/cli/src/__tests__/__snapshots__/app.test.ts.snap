@@ -15,19 +15,36 @@ ARGUMENTS
 "
 `;
 
-exports[`app > keeps the documented surface stable > ash build 1`] = `
+exports[`app > keeps the documented surface stable > ash app run 1`] = `
 "USAGE
-  ash build [--isolated] <block>...
-  ash build --help
+  ash app run [--out dir] <script>...
+  ash app run --help
 
-Build blocks in the workspace
+Run the app's own scripts in a capsule, as CI would
 
 FLAGS
-     [--isolated]  Install only declared dependencies and build in isolation
-  -h  --help       Print help information and exit
+     [--out]  Keep the capsule at this directory: new, empty, or an earlier capsule
+  -h  --help  Print help information and exit
 
 ARGUMENTS
-  block...  Blocks (library.block) or libraries to build, every changed block by default
+  script...  Scripts from the app's package.json, run in order
+"
+`;
+
+exports[`app > keeps the documented surface stable > ash build 1`] = `
+"USAGE
+  ash build [--fast] [--out dir] <block>...
+  ash build --help
+
+Build what CI would: changed blocks as ship makes them, then the app in a capsule
+
+FLAGS
+     [--fast]  Type-check each block's source in place in the harness instead: quick, but not what ships
+     [--out]   Keep the app's capsule, with what its build made, at this directory: new, empty, or an earlier capsule
+  -h  --help   Print help information and exit
+
+ARGUMENTS
+  block...  Blocks (library.block) or libraries to build, without the app; every changed block and the app by default
 "
 `;
 
