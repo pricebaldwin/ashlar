@@ -29,12 +29,6 @@ importers:
 
   packages/cli:
     dependencies:
-      '@ashlar/core':
-        specifier: workspace:*
-        version: link:../core
-      '@ashlar/env-default':
-        specifier: workspace:*
-        version: link:../env-default
       '@clack/prompts':
         specifier: ^1.8.1
         version: 1.8.1
@@ -42,6 +36,12 @@ importers:
         specifier: ^1.3.0
         version: 1.3.0
     devDependencies:
+      '@ashlar/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ashlar/env-default':
+        specifier: workspace:*
+        version: link:../env-default
       tsdown:
         specifier: ^0.23.0
         version: 0.23.0(tsx@4.23.15)(typescript@7.0.2)

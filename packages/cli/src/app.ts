@@ -1,4 +1,5 @@
 import { buildApplication, buildRouteMap } from '@stricli/core'
+import manifest from '../package.json' with { type: 'json' }
 import { addCommand } from './commands/add.ts'
 import { appRunCommand } from './commands/app.ts'
 import { buildBlocksCommand } from './commands/build.ts'
@@ -63,6 +64,8 @@ export const routes = buildRouteMap({
 
 export const app = buildApplication(routes, {
   name: 'ash',
+  // `ash --version`, so a CI log says which ash ran. Inlined by the build.
+  versionInfo: { currentVersion: manifest.version },
   // Flags are declared camelCase and accepted as kebab-case too
   // (--dry-run for dryRun). Help shows the kebab form.
   scanner: { caseStyle: 'allow-kebab-for-camel' },

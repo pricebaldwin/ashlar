@@ -218,6 +218,34 @@ First come the changed blocks, built in isolation exactly as ship would make the
 
 For that, the app must be a git repo and its own pnpm project, with its own `pnpm-lock.yaml`, and both lockfiles must be committed. `ash build` checks this, and that the app's `package.json` links the blocks as `ash init` would, before it builds anything, so it fails in seconds when something is missing.
 
+In CI, run the same `ash` you run locally: add `@ashlar/cli` to the app's `devDependencies`, so its lockfile pins the version, and run it with `pnpm exec ash`. The harness lockfile depends on that version, since the env's toolchain comes with ash. CI needs the universe too, checked out on its default branch, and `ash setup` pointed at it. A GitHub Actions job, with `@acme`'s blocks and `@ashlar/cli` both on `registry.example.com` (the app's committed `.npmrc` says so, and reads its token from `NPM_TOKEN`):
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: app }
+      - uses: actions/checkout@v4
+        with:
+          repository: acme/universe
+          path: universe
+          token: ${{ secrets.UNIVERSE_TOKEN }}
+      - uses: pnpm/action-setup@v4 # the version from the app's packageManager
+        with: { package_json_file: app/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - working-directory: app
+        env: { NPM_TOKEN: '${{ secrets.NPM_TOKEN }}' }
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec ash setup --dir ../universe --git-name ci --git-email ci@example.invalid
+          pnpm exec ash build
+```
+
+GitHub sets `CI`, so `ash` installs the harness only from its committed lockfile there.
+
 ### Templates of your own
 
 Every kind is also a template of its name. To start new blocks from something of your own, such as a component with the dependencies and test setup you always use, build it as a block in a workspace and turn it into a template:
@@ -253,6 +281,16 @@ ash publish smoke       # only the smoke library
 ```
 
 Each build installs only the block's declared dependencies plus the env's pinned toolchain, using `pnpm`, so `pnpm` must be on your PATH. No lifecycle script runs, and a block's `package.json` may not declare `scripts` at all, nor anything that changes how it installs (`pnpm`, `resolutions`, `overrides`, `packageManager`, `devEngines`); a `pnpm-workspace.yaml` at the top of a block is refused too. A block whose dependencies are other blocks in the universe pins them exactly (`"@acme/smoke.hello": "0.0.1"`), and publish pushes them first.
+
+## Release ash
+
+`@ashlar/cli` is the `ash` that apps pin and CI installs: one bundle, `dist/bin.mjs`, with the workspace packages inlined, so it needs only `@stricli/core` and `@clack/prompts` from the registry. To release it, raise the version in `packages/cli/package.json`, then publish; packing builds it fresh first:
+
+```
+pnpm --filter @ashlar/cli publish --no-git-checks --registry <url> --@ashlar:registry=<url>
+```
+
+Pass both registry flags, or a scope registry in your own npm config wins. `ash --version` says which one is running.
 
 ## Commands
 
