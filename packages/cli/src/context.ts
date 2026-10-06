@@ -12,6 +12,9 @@ export interface AshContext extends CommandContext {
   // False when stdin or stdout is not a TTY (CI, pipes). A command that would
   // prompt must fail and name the missing flag instead, so nothing hangs.
   readonly interactive: boolean
+  // True in CI (the CI variable set, as pnpm reads it). Harness installs are
+  // then frozen to the committed lockfile instead of updating it.
+  readonly ci: boolean
   readonly cwd: string
   // The user's home directory, for defaults like where a new universe goes.
   readonly home: string

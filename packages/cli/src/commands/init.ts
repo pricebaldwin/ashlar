@@ -8,7 +8,7 @@ import {
 import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
 import { expected, write } from '../expected.ts'
-import { reportAppLinks } from '../harness-output.ts'
+import { reportAppLinks, reportLockfile } from '../harness-output.ts'
 
 interface InitFlags {
   readonly library?: string
@@ -51,6 +51,7 @@ export const initCommand = buildCommand({
         envs: this.envs,
         registry: universeRegistry(universe, this.exec),
         exec: this.exec,
+        frozen: this.ci,
       })
       report(this, harness)
       if (created) {
@@ -80,7 +81,7 @@ export const initCommand = buildCommand({
 })
 
 function report(ctx: AshContext, harness: RefreshedHarness): void {
-  const { plan, installed, app, warnings } = harness
+  const { plan, installed, lockChanged, app, warnings } = harness
   const n = plan.packages.length
   if (n > 0) {
     write(
@@ -92,5 +93,6 @@ function report(ctx: AshContext, harness: RefreshedHarness): void {
     write(ctx, `  problem: ${problem}`)
   }
   for (const warning of warnings) write(ctx, `Warning: ${warning}`)
+  reportLockfile(ctx, lockChanged)
   reportAppLinks(ctx, app)
 }

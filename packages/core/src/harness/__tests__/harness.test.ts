@@ -8,7 +8,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Env, Kind } from '../../env/index.ts'
 import type { BlockRef } from '../../identity/index.ts'
 import { type Exec, realExec } from '../../exec/index.ts'
@@ -34,6 +34,7 @@ import {
   type Workspace,
 } from '../../workspace/index.ts'
 import {
+  appLinkChanges,
   appPeerProblems,
   checkStoriesOutput,
   harnessRoot,
@@ -96,12 +97,31 @@ async function block(
   return dir
 }
 
-// pnpm, faked: records each install and makes the node_modules it would.
-function fakePnpm(plan: { packages: readonly { dir: string }[] }) {
+// The settings every harness install pins on the command line.
+const PINNED =
+  '--config.auto-install-peers=true --config.exclude-links-from-lockfile=false --config.inject-workspace-packages=false --config.node-linker=isolated'
+
+// pnpm, faked: records each install and makes the node_modules it would,
+// and the lockfile, when there is none and the install isn't frozen. With
+// `fail`, every install fails as a frozen one does on a stale lockfile.
+function fakePnpm(
+  plan: { packages: readonly { dir: string }[] },
+  fake: { readonly fail?: boolean } = {},
+) {
   const calls: string[] = []
   const exec: Exec = async (command, args, opts) => {
     if (command !== 'pnpm') return realExec(command, args, opts)
     calls.push(`${args.join(' ')} in ${opts.cwd}`)
+    if (fake.fail) {
+      return { code: 1, stdout: '', stderr: 'ERR_PNPM_OUTDATED_LOCKFILE' }
+    }
+    const lock = join(opts.cwd, 'pnpm-lock.yaml')
+    if (
+      !args.includes('--frozen-lockfile') &&
+      (await readFile(lock).catch(() => undefined)) === undefined
+    ) {
+      await writeFile(lock, 'lockfileVersion: fake\n')
+    }
     await mkdir(join(opts.cwd, 'node_modules'), { recursive: true })
     for (const p of plan.packages) {
       await mkdir(join(p.dir, 'node_modules'), { recursive: true })
@@ -242,10 +262,11 @@ describe('writeHarness', () => {
     const pnpm = fakePnpm(plan)
     expect(await writeHarness(plan, { ...s, exec: pnpm.exec })).toEqual({
       installed: true,
+      lockChanged: true,
     })
     const root = harnessRoot(s.workspace)
     expect(pnpm.calls).toEqual([
-      `install --ignore-scripts --config.confirm-modules-purge=false in ${root}`,
+      `install --ignore-scripts --config.confirm-modules-purge=false --no-frozen-lockfile ${PINNED} in ${root}`,
     ])
 
     const dev = join(root, 'packages', 'game.rules')
@@ -263,7 +284,12 @@ describe('writeHarness', () => {
     )
     const read = (path: string) =>
       readFile(join(s.workspace.root, path), 'utf8')
-    expect(await read('.ashlar/.gitignore')).toBe('harness/\n')
+    expect(await read('.ashlar/.gitignore')).toBe(
+      'harness/*\n!harness/pnpm-lock.yaml\n',
+    )
+    expect(await read('.ashlar/harness/package.json')).toBe(
+      '{\n  "private": true\n}\n',
+    )
     expect(await read('blocks/.gitignore')).toBe(
       'node_modules\ntsconfig.json\n',
     )
@@ -292,8 +318,79 @@ describe('writeHarness', () => {
     const again = await planHarness({ ...s, registry: fakeRegistry({}) })
     expect(await writeHarness(again, { ...s, exec: pnpm.exec })).toEqual({
       installed: false,
+      lockChanged: false,
     })
     expect(pnpm.calls).toHaveLength(1)
+  })
+
+  it('installs again when only the lockfile changed, as a pull brings it', async () => {
+    const s = await setUp()
+    await block(s, 'rules', 'shared')
+    const plan = await planHarness({ ...s, registry: fakeRegistry({}) })
+    const pnpm = fakePnpm(plan)
+    await writeHarness(plan, { ...s, exec: pnpm.exec })
+    const lock = join(harnessRoot(s.workspace), 'pnpm-lock.yaml')
+    await writeFile(lock, 'lockfileVersion: pulled\n')
+    expect(await writeHarness(plan, { ...s, exec: pnpm.exec })).toEqual({
+      installed: true,
+      lockChanged: false,
+    })
+    // The lockfile is hashed after the install, so the next run is quiet.
+    expect(await writeHarness(plan, { ...s, exec: pnpm.exec })).toEqual({
+      installed: false,
+      lockChanged: false,
+    })
+    expect(pnpm.calls).toHaveLength(2)
+  })
+
+  it('installs frozen only from a lockfile, and says what to do when it is stale', async () => {
+    const s = await setUp()
+    await block(s, 'rules', 'shared')
+    const plan = await planHarness({ ...s, registry: fakeRegistry({}) })
+    const pnpm = fakePnpm(plan)
+    await expect(
+      writeHarness(plan, { ...s, exec: pnpm.exec, frozen: true }),
+    ).rejects.toThrow(
+      '.ashlar/harness/pnpm-lock.yaml is missing, and a frozen install needs it. Run `ash init` in the workspace the blocks were made in, and commit .ashlar/harness/pnpm-lock.yaml.',
+    )
+    expect(pnpm.calls).toEqual([])
+
+    const root = harnessRoot(s.workspace)
+    await writeFile(join(root, 'pnpm-lock.yaml'), 'lockfileVersion: fake\n')
+    expect(
+      await writeHarness(plan, { ...s, exec: pnpm.exec, frozen: true }),
+    ).toEqual({ installed: true, lockChanged: false })
+    expect(pnpm.calls).toEqual([
+      `install --ignore-scripts --config.confirm-modules-purge=false --frozen-lockfile ${PINNED} in ${root}`,
+    ])
+
+    await rm(join(root, 'state.json'))
+    const stale = fakePnpm(plan, { fail: true })
+    await expect(
+      writeHarness(plan, { ...s, exec: stale.exec, frozen: true }),
+    ).rejects.toThrow(
+      /ERR_PNPM_OUTDATED_LOCKFILE\n\.ashlar\/harness\/pnpm-lock\.yaml doesn't match the blocks\. If their dependencies changed, run `ash init` and commit/,
+    )
+  })
+
+  it("runs pnpm at the app's version, when the app names one", async () => {
+    const s = await setUp()
+    await block(s, 'rules', 'shared')
+    const app = join(s.workspace.root, 'package.json')
+    const harnessManifest = async () => {
+      const plan = await planHarness({ ...s, registry: fakeRegistry({}) })
+      await writeHarness(plan, { ...s, exec: fakePnpm(plan).exec })
+      return JSON.parse(
+        await readFile(join(harnessRoot(s.workspace), 'package.json'), 'utf8'),
+      )
+    }
+    await writeJson(app, { name: 'game', packageManager: 'pnpm@11.20.0' })
+    expect(await harnessManifest()).toEqual({
+      private: true,
+      packageManager: 'pnpm@11.20.0',
+    })
+    await writeJson(app, { name: 'game', packageManager: 'yarn@4.0.0' })
+    expect(await harnessManifest()).toEqual({ private: true })
   })
 
   it('installs again when what decides the install changes, and drops a removed block', async () => {
@@ -320,7 +417,7 @@ describe('writeHarness', () => {
     const second = await planHarness({ ...s, registry: fakeRegistry({}) })
     expect(
       await writeHarness(second, { ...s, exec: fakePnpm(second).exec }),
-    ).toEqual({ installed: true })
+    ).toEqual({ installed: true, lockChanged: false })
     await expect(
       readFile(
         join(
@@ -343,14 +440,46 @@ describe('writeHarness', () => {
     const plan = await planHarness({ ...s, registry: fakeRegistry({}) })
     expect(await writeHarness(plan, { ...s, exec: realExec })).toEqual({
       installed: true,
+      lockChanged: true,
     })
     // From the server block's own directory, the rules package is the
     // rules block's source.
-    expect(
-      await realpath(
+    const resolved = () =>
+      realpath(
         join(server, 'node_modules', '@acme', 'game.rules', 'src', 'index.ts'),
-      ),
-    ).toBe(await realpath(join(rules, 'src', 'index.ts')))
+      )
+    expect(await resolved()).toBe(
+      await realpath(join(rules, 'src', 'index.ts')),
+    )
+
+    // A fresh checkout in CI: the committed lockfile and nothing installed.
+    // pnpm config in the environment can't change what it records.
+    const root = harnessRoot(s.workspace)
+    await rm(join(root, 'node_modules'), { recursive: true })
+    await rm(join(root, 'state.json'))
+    vi.stubEnv('CI', 'true')
+    vi.stubEnv('pnpm_config_auto_install_peers', 'false')
+    try {
+      expect(
+        await writeHarness(plan, { ...s, exec: realExec, frozen: true }),
+      ).toEqual({ installed: true, lockChanged: false })
+      expect(await resolved()).toBe(
+        await realpath(join(rules, 'src', 'index.ts')),
+      )
+
+      // The server stops pinning the rules without the lockfile following.
+      const manifest = join(server, 'package.json')
+      const { dependencies: _gone, ...rest } = JSON.parse(
+        await readFile(manifest, 'utf8'),
+      )
+      await writeJson(manifest, rest)
+      const changed = await planHarness({ ...s, registry: fakeRegistry({}) })
+      await expect(
+        writeHarness(changed, { ...s, exec: realExec, frozen: true }),
+      ).rejects.toThrow("doesn't match the blocks")
+    } finally {
+      vi.unstubAllEnvs()
+    }
   }, 120_000)
 })
 
@@ -391,6 +520,29 @@ describe('linkApp', () => {
       kept: ['@acme/game.mine'],
     })
     expect(await readFile(file, 'utf8')).toBe(written)
+  })
+
+  it('works out the changes without writing', () => {
+    const links = {
+      '@acme/game.rules': 'link:.ashlar/harness/packages/game.rules',
+    }
+    expect(appLinkChanges(undefined, links)).toEqual({
+      added: ['@acme/game.rules'],
+      removed: [],
+      kept: [],
+      next: links,
+    })
+    expect(
+      appLinkChanges(
+        { zod: '^4.0.0', '@acme/game.rules': links['@acme/game.rules'] },
+        links,
+      ),
+    ).toEqual({
+      added: [],
+      removed: [],
+      kept: [],
+      next: { '@acme/game.rules': links['@acme/game.rules'], zod: '^4.0.0' },
+    })
   })
 })
 

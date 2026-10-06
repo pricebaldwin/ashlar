@@ -142,6 +142,7 @@ describe('ash test, in place', () => {
     expect(result.stdout).toBe(
       [
         'Installed the workspace harness in .ashlar/harness/',
+        'Commit .ashlar/harness/pnpm-lock.yaml with your blocks, so CI installs the same versions',
         `Testing @acme/smoke.hello (node, ${TEST_ENV_ID})`,
         '  test',
         'Tested 1 block in place. ash test --isolated tests what ship would make.',

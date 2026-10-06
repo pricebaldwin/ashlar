@@ -137,7 +137,7 @@ When someone else shipped a newer version of a block after you started from it, 
 
 ### Use blocks in an app
 
-A workspace can be an app's own repo, so the app uses its blocks as live source while you build both. Commit `.ashlar/workspace.json` and `blocks/` with the app; ash keeps everything it generates out of git.
+A workspace can be an app's own repo, so the app uses its blocks as live source while you build both. Commit `.ashlar/workspace.json`, `.ashlar/harness/pnpm-lock.yaml`, and `blocks/` with the app; ash keeps everything else it generates out of git.
 
 ```
 pnpm create vite game --template react-ts   # or any pnpm app with a package.json
@@ -155,6 +155,8 @@ Rerun `ash init` whenever you create, add, or remove a block, or change a block'
 - Vite serves block source directly, with hot reload. Add `resolve: { dedupe: ['react', 'react-dom'] }` to `vite.config`, or a production build carries a second React; `ash init` warns when the app's React is not the one react-client blocks are built for (`^19.3.0`).
 - Node 24 runs the server and its blocks as TypeScript, with no build step: `node --watch src/server/main.ts` restarts when a block changes. Node only strips types, so blocks the server imports can't use `enum`, `namespace`, or parameter properties; set `"erasableSyntaxOnly": true` in the server's tsconfig to catch them.
 - Your editor gets each block's kind settings through a generated `blocks/tsconfig.json`, so a `shared` block shows `console` as an error.
+
+The harness's lockfile, `.ashlar/harness/pnpm-lock.yaml`, pins every version the blocks and their tools install, so a teammate or CI gets the same ones; ash says when it changes, and you commit it with the blocks. In CI (with the `CI` variable set, as pnpm reads it), ash installs the harness only from that lockfile. If the file is missing, or doesn't match the blocks because one changed without `ash init` or `ash install`, it fails and says so rather than resolving new versions. Settings from your own pnpm config can't change what it records, and when the app's `package.json` names a `packageManager`, the harness installs with that pnpm too.
 
 Add a dependency to a block with `ash install`, rather than by editing its `package.json`:
 

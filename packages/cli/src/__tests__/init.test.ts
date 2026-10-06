@@ -120,7 +120,7 @@ describe('ash init', () => {
         `${JSON.stringify({ name: 'game', private: true }, null, 2)}\n`,
       )
       await ash('init')
-      return { cwd, ash }
+      return { cwd, ash, opts }
     }
 
     it('installs the harness and links the blocks into the app, once', async () => {
@@ -134,6 +134,7 @@ describe('ash init', () => {
         [
           `Already a workspace for @acme at ${cwd}`,
           'Harness: 2 blocks in .ashlar/harness/, installed',
+          'Commit .ashlar/harness/pnpm-lock.yaml with your blocks, so CI installs the same versions',
           'Linked @acme/smoke.hello into package.json',
           'Linked @acme/smoke.world into package.json',
           'Next: pnpm install, so the app sees the change',
@@ -152,6 +153,31 @@ describe('ash init', () => {
       })
       expect((await ash('init')).stdout).toBe(
         `Already a workspace for @acme at ${cwd}\nHarness: 2 blocks in .ashlar/harness/, up to date\n`,
+      )
+    }, 120_000)
+
+    it('in CI, installs the harness only from its committed lockfile', async () => {
+      const { cwd, ash, opts } = await withApp()
+      await ash('create', 'node', 'smoke.hello')
+      const ci = () => runAsh(['init'], { ...opts, ci: true })
+      const missing = await ci()
+      expect(missing.exitCode).toBe(1)
+      expect(missing.stderr).toContain(
+        '.ashlar/harness/pnpm-lock.yaml is missing, and a frozen install needs it.',
+      )
+
+      // Made outside CI and committed; a fresh checkout has nothing installed.
+      await ash('init')
+      const harness = join(cwd, '.ashlar', 'harness')
+      await rm(join(harness, 'node_modules'), { recursive: true })
+      await rm(join(harness, 'state.json'))
+      const fresh = await ci()
+      expect(fresh.stderr).toBe('')
+      expect(fresh.stdout).toContain(
+        'Harness: 1 block in .ashlar/harness/, installed',
+      )
+      expect(fresh.stdout).not.toContain(
+        'Commit .ashlar/harness/pnpm-lock.yaml',
       )
     }, 120_000)
 

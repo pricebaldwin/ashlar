@@ -49,6 +49,7 @@ describe('ash stories', () => {
     expect(result.stdout).toBe(
       [
         'Installed the workspace harness.',
+        'Commit .ashlar/harness/pnpm-lock.yaml with your blocks, so CI installs the same versions',
         'No stories yet: game.cell; add blocks/game/cell/stories/<name>.stories.tsx',
         'Preview: game.board',
         '',

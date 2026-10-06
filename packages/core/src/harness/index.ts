@@ -5,8 +5,10 @@
 // block's dependencies and its kind's toolchain. Each block's node_modules
 // links to its dev package's, so the block's own imports resolve from where
 // its files really are, and the app's package.json links each dev package by
-// name. All of it is generated and gitignored; the block's link never ships,
-// since block files leave out node_modules (S6). Spec W3, B1.
+// name. All of it is generated and gitignored but pnpm's lockfile, which is
+// committed so every install of the harness, a teammate's or CI's, gets the
+// same versions; the block's link never ships, since block files leave out
+// node_modules (S6). Spec W3, B1.
 
 import { createHash } from 'node:crypto'
 import {
@@ -53,9 +55,27 @@ export const HARNESS_DIR = 'harness'
 const PACKAGES_DIR = 'packages'
 const PREVIEW_DIR = 'preview'
 const STATE_FILE = 'state.json'
+const LOCKFILE = 'pnpm-lock.yaml'
 // Raised when the layout changes, so an older harness is rewritten and
 // installed again.
-const FORMAT = 1
+const FORMAT = 2
+
+// The harness lockfile, from the workspace root: the one generated file a
+// workspace commits.
+export const HARNESS_LOCKFILE = `${WORKSPACE_DIR}/${HARNESS_DIR}/${LOCKFILE}`
+
+// The settings the lockfile records, or that a frozen install checks it
+// against, set on the command line because pnpm lets the environment
+// (pnpm_config_*) override pnpm-workspace.yaml but not the command line.
+// Without them a user's own pnpm config fails a frozen install with
+// ERR_PNPM_LOCKFILE_CONFIG_MISMATCH, or lays node_modules out so the blocks'
+// links find nothing.
+const PNPM_SETTINGS = [
+  '--config.auto-install-peers=true',
+  '--config.exclude-links-from-lockfile=false',
+  '--config.inject-workspace-packages=false',
+  '--config.node-linker=isolated',
+]
 
 // What a new block may pin another new block at: the first version a ship
 // gives it (S4).
@@ -101,6 +121,10 @@ export interface HarnessPlan {
   // What the app's package.json depends on: package name to link spec.
   readonly links: Readonly<Record<string, string>>
   readonly npmrc: string
+  // The app's own packageManager, which the harness copies so pnpm runs at
+  // the app's version here too, and the lockfile it writes is the same in
+  // CI.
+  readonly packageManager?: string
 }
 
 export interface PreviewPlan {
@@ -299,6 +323,7 @@ export async function planHarness(
   }
 
   const preview = await planPreview(packages, opts, problems)
+  const packageManager = await appPackageManager(workspace)
   return {
     root,
     packages,
@@ -311,25 +336,56 @@ export async function planHarness(
     npmrc: Object.entries(universe.config.registries)
       .map(([scope, url]) => `${scope}:registry=${url}\n`)
       .join(''),
+    ...(packageManager && { packageManager }),
   }
+}
+
+async function appPackageManager(
+  workspace: Workspace,
+): Promise<string | undefined> {
+  const raw = await readJson(join(workspace.root, 'package.json')).catch(
+    () => undefined,
+  )
+  const value = isRecord(raw) ? raw.packageManager : undefined
+  return typeof value === 'string' && value.startsWith('pnpm@')
+    ? value
+    : undefined
+}
+
+export interface WroteHarness {
+  readonly installed: boolean
+  // Whether the install changed the lockfile, which the workspace commits.
+  readonly lockChanged: boolean
 }
 
 // Writes the harness, removes what a removed block left, links each block's
 // node_modules to its dev package's, and installs when anything that decides
-// the install changed. Installs through the pnpm on PATH, with no lifecycle
-// scripts, as the isolated build does.
+// the install changed, the committed lockfile included. Installs through
+// pnpm, with no lifecycle scripts, as the isolated build does. Frozen (in CI,
+// and always in a capsule), the install must match the lockfile exactly;
+// otherwise it updates the lockfile to match the blocks.
 export async function writeHarness(
   plan: HarnessPlan,
-  opts: { readonly workspace: Workspace; readonly exec: Exec },
-): Promise<{ readonly installed: boolean }> {
+  opts: {
+    readonly workspace: Workspace
+    readonly exec: Exec
+    readonly frozen?: boolean
+  },
+): Promise<WroteHarness> {
   const { workspace } = opts
   const { root } = plan
   await mkdir(join(root, PACKAGES_DIR), { recursive: true })
   await writeText(
     join(workspace.root, WORKSPACE_DIR, '.gitignore'),
-    `${HARNESS_DIR}/\n`,
+    `${HARNESS_DIR}/*\n!${HARNESS_DIR}/${LOCKFILE}\n`,
   )
-  await writeText(join(root, 'package.json'), json({ private: true }))
+  await writeText(
+    join(root, 'package.json'),
+    json({
+      private: true,
+      ...(plan.packageManager && { packageManager: plan.packageManager }),
+    }),
+  )
   // The preview is a member only when there is one, so a workspace with no
   // stories gets the same harness as before.
   await writeText(
@@ -408,22 +464,52 @@ export async function writeHarness(
     )
   }
 
-  const state = json({ format: FORMAT, hash: installHash(plan) })
+  const hash = installHash(plan)
+  const lockFile = join(root, LOCKFILE)
+  const lockBefore = await readFile(lockFile, 'utf8').catch(() => undefined)
+  const state = (lock: string | undefined) =>
+    json({ format: FORMAT, hash, lock: lock === undefined ? null : sha(lock) })
   const stateFile = join(root, STATE_FILE)
   const current = await readFile(stateFile, 'utf8').catch(() => undefined)
   const installedBefore = await exists(join(root, 'node_modules'))
-  if (plan.packages.length === 0 || (current === state && installedBefore)) {
-    return { installed: false }
+  if (
+    plan.packages.length === 0 ||
+    (current === state(lockBefore) && installedBefore)
+  ) {
+    return { installed: false, lockChanged: false }
+  }
+  if (opts.frozen && lockBefore === undefined) {
+    throw new AshError(
+      `${HARNESS_LOCKFILE} is missing, and a frozen install needs it. Run \`ash init\` in the workspace the blocks were made in, and commit ${HARNESS_LOCKFILE}.`,
+    )
   }
   await rm(stateFile, { force: true })
-  await run(
-    opts.exec,
-    'pnpm',
-    ['install', '--ignore-scripts', '--config.confirm-modules-purge=false'],
-    { cwd: root },
-  )
-  await writeText(stateFile, state)
-  return { installed: true }
+  try {
+    await run(
+      opts.exec,
+      'pnpm',
+      [
+        'install',
+        '--ignore-scripts',
+        '--config.confirm-modules-purge=false',
+        opts.frozen ? '--frozen-lockfile' : '--no-frozen-lockfile',
+        ...PNPM_SETTINGS,
+      ],
+      { cwd: root },
+    )
+  } catch (error) {
+    if (!(error instanceof AshError) || !opts.frozen) throw error
+    throw new AshError(
+      `${error.message}\n${HARNESS_LOCKFILE} doesn't match the blocks. If their dependencies changed, run \`ash init\` and commit ${HARNESS_LOCKFILE}. If not, another ash or pnpm wrote it: use the versions the app pins.`,
+    )
+  }
+  const lockAfter = await readFile(lockFile, 'utf8').catch(() => undefined)
+  await writeText(stateFile, state(lockAfter))
+  return { installed: true, lockChanged: lockAfter !== lockBefore }
+}
+
+function sha(text: string): string {
+  return createHash('sha256').update(text).digest('hex')
 }
 
 // The prefix of every entry ash owns in an app's package.json.
@@ -455,7 +541,21 @@ export async function linkApp(
   if (!(await exists(file))) return undefined
   const raw = await readJson(file)
   if (!isRecord(raw)) throw new AshError(`${file}: expected a JSON object`)
-  const current = isRecord(raw.dependencies) ? raw.dependencies : {}
+  const { next, ...changes } = appLinkChanges(raw.dependencies, links)
+  if (changes.added.length > 0 || changes.removed.length > 0) {
+    await writeFile(file, json({ ...raw, dependencies: next }))
+  }
+  return changes
+}
+
+// What linkApp would change in the app's dependencies, without writing: the
+// links added or updated, ash's links for blocks that are gone, and names the
+// app depends on some other way. `next` is the dependencies after, sorted.
+export function appLinkChanges(
+  dependencies: unknown,
+  links: Readonly<Record<string, string>>,
+): AppLinks & { readonly next: Readonly<Record<string, unknown>> } {
+  const current = isRecord(dependencies) ? dependencies : {}
   const ours = (spec: unknown) =>
     typeof spec === 'string' && spec.startsWith(LINK_PREFIX)
   const next: Record<string, unknown> = { ...current }
@@ -478,15 +578,16 @@ export async function linkApp(
     next[name] = spec
     added.push(name)
   }
-  if (added.length > 0 || removed.length > 0) {
-    const dependencies = Object.fromEntries(
+  return {
+    added,
+    removed,
+    kept,
+    next: Object.fromEntries(
       Object.keys(next)
         .sort()
         .map((name) => [name, next[name]]),
-    )
-    await writeFile(file, json({ ...raw, dependencies }))
+    ),
   }
-  return { added, removed, kept }
 }
 
 // Spec D2. An app that uses blocks of a kind with peers, like react-client,
@@ -521,9 +622,8 @@ export async function appPeerProblems(
   return [...problems]
 }
 
-export interface RefreshedHarness {
+export interface RefreshedHarness extends WroteHarness {
   readonly plan: HarnessPlan
-  readonly installed: boolean
   // Undefined when the workspace root holds no app.
   readonly app?: AppLinks
   readonly warnings: readonly string[]
@@ -532,13 +632,16 @@ export interface RefreshedHarness {
 // Spec W3. What `ash init` does at a workspace root: plans and writes the
 // harness, installs it when needed, and links its dev packages into the app.
 export async function refreshHarness(
-  opts: PlanHarnessOptions & { readonly exec: Exec },
+  opts: PlanHarnessOptions & {
+    readonly exec: Exec
+    readonly frozen?: boolean
+  },
 ): Promise<RefreshedHarness> {
   const plan = await planHarness(opts)
-  const { installed } = await writeHarness(plan, opts)
+  const wrote = await writeHarness(plan, opts)
   const app = await linkApp(opts.workspace, plan.links)
   const warnings = await appPeerProblems(opts.workspace, plan, opts.envs)
-  return { plan, installed, ...(app && { app }), warnings }
+  return { plan, ...wrote, ...(app && { app }), warnings }
 }
 
 export type StoriesMode =
@@ -550,9 +653,8 @@ export type StoriesMode =
   // `outDir` is absolute.
   | { readonly type: 'build'; readonly outDir: string }
 
-export interface PreparedStories {
+export interface PreparedStories extends WroteHarness {
   readonly plan: HarnessPlan
-  readonly installed: boolean
   // What to run in the preview package; undefined when no block has stories.
   readonly run?: {
     readonly name: string
@@ -570,6 +672,7 @@ export async function prepareStories(
   opts: PlanHarnessOptions & {
     readonly exec: Exec
     readonly mode: StoriesMode
+    readonly frozen?: boolean
   },
 ): Promise<PreparedStories> {
   const plan = await planHarness(opts)
@@ -581,9 +684,9 @@ export async function prepareStories(
       output: env?.output ?? [],
     })
   }
-  const { installed } = await writeHarness(plan, opts)
+  const wrote = await writeHarness(plan, opts)
   if (!preview || !env || preview.blocks.length === 0) {
-    return { plan, installed }
+    return { plan, ...wrote }
   }
   const { command, args } =
     opts.mode.type === 'serve'
@@ -591,7 +694,7 @@ export async function prepareStories(
       : env.build({ outDir: opts.mode.outDir })
   return {
     plan,
-    installed,
+    ...wrote,
     run: {
       name: env.name,
       command: command.includes('/') ? join(preview.dir, command) : command,
@@ -651,12 +754,17 @@ export async function checkStoriesOutput(
 }
 
 export type HarnessEvent =
-  | { readonly type: 'installed'; readonly plan: HarnessPlan }
+  | {
+      readonly type: 'installed'
+      readonly plan: HarnessPlan
+      readonly lockChanged: boolean
+    }
   | { readonly type: 'dev-start'; readonly package: DevPackage }
   | PipelineEvent
 
 export interface RunHarnessOptions extends PlanHarnessOptions {
   readonly exec: Exec
+  readonly frozen?: boolean
   readonly select?: readonly BlockRef[]
   readonly steps: 'build' | 'test'
   readonly onEvent: (event: HarnessEvent) => void
@@ -687,8 +795,8 @@ export async function runHarness(opts: RunHarnessOptions): Promise<HarnessRun> {
   if (plan.kindProblems.length > 0) {
     throw new AshError(plan.kindProblems.join('\n'))
   }
-  const { installed } = await writeHarness(plan, opts)
-  if (installed) opts.onEvent({ type: 'installed', plan })
+  const { installed, lockChanged } = await writeHarness(plan, opts)
+  if (installed) opts.onEvent({ type: 'installed', plan, lockChanged })
 
   // The chosen blocks and their dependents in the workspace.
   const wanted = new Set(chosen.map((b) => b.key))
@@ -873,7 +981,7 @@ function installHash(plan: HarnessPlan): string {
   const inputs: unknown[] = plan.packages.map((p) => [p.key, p.manifest])
   if (plan.preview) inputs.push([PREVIEW_DIR, plan.preview.manifest])
   return createHash('sha256')
-    .update(JSON.stringify([inputs, plan.npmrc]))
+    .update(JSON.stringify([inputs, plan.npmrc, plan.packageManager ?? null]))
     .digest('hex')
 }
 

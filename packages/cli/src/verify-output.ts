@@ -15,6 +15,7 @@ import {
 } from '@ashlar/core'
 import type { AshContext } from './context.ts'
 import { expected, write } from './expected.ts'
+import { reportLockfile } from './harness-output.ts'
 import { writeTaskEvent } from './publish-output.ts'
 
 // Notes on a plan before anything is verified. `mode` is 'ship' when ship
@@ -102,11 +103,13 @@ function runFast(
       envs: ctx.envs,
       registry: universeRegistry(universe, ctx.exec),
       exec: ctx.exec,
+      frozen: ctx.ci,
       select,
       steps,
       onEvent: (event) => {
         if (event.type === 'installed') {
           write(ctx, 'Installed the workspace harness in .ashlar/harness/')
+          reportLockfile(ctx, event.lockChanged)
         } else if (event.type === 'dev-start') {
           const p = event.package
           write(

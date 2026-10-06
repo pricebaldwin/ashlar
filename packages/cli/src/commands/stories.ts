@@ -8,6 +8,7 @@ import {
 import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
 import { expected, resolvePath, write } from '../expected.ts'
+import { reportLockfile } from '../harness-output.ts'
 
 interface StoriesFlags {
   readonly port?: number
@@ -33,12 +34,13 @@ export const storiesCommand = buildCommand({
       const workspace = await resolveWorkspace({ cwd: this.cwd, universe })
       const outDir =
         flags.build === undefined ? undefined : resolvePath(this, flags.build)
-      const { plan, installed, run } = await prepareStories({
+      const { plan, installed, lockChanged, run } = await prepareStories({
         workspace,
         universe,
         envs: this.envs,
         registry: universeRegistry(universe, this.exec),
         exec: this.exec,
+        frozen: this.ci,
         mode:
           outDir === undefined
             ? {
@@ -49,6 +51,7 @@ export const storiesCommand = buildCommand({
             : { type: 'build', outDir },
       })
       if (installed) write(this, 'Installed the workspace harness.')
+      reportLockfile(this, lockChanged)
       for (const problem of [...plan.kindProblems, ...plan.problems]) {
         write(this, `  problem: ${problem}`)
       }

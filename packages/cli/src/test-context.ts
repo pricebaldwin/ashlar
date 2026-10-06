@@ -60,6 +60,7 @@ export async function runAsh(
   opts: {
     answers?: readonly (string | boolean)[]
     interactive?: boolean
+    ci?: boolean
     cwd?: string
     home?: string
     configDir?: string
@@ -81,6 +82,7 @@ export async function runAsh(
     process: proc,
     prompt: scriptedPrompter(opts.answers ?? [], rejected),
     interactive: opts.interactive ?? false,
+    ci: opts.ci ?? false,
     cwd: opts.cwd ?? process.cwd(),
     // Never the real home or user config: a path nothing else uses, unless
     // the test passes its own to share between runs.

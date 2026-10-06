@@ -11,6 +11,7 @@ await run(app, process.argv.slice(2), {
   process,
   prompt: clackPrompter,
   interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  ci: !['', 'false', '0'].includes(process.env.CI ?? ''),
   cwd: process.cwd(),
   home: homedir(),
   configDir: defaultConfigDir(process.env, homedir()),

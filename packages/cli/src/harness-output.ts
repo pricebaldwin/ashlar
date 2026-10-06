@@ -1,7 +1,8 @@
-// What ash init and ash install say about the app's links to the harness.
+// What ash init and ash install say about the app's links to the harness,
+// and what every command that installs the harness says about its lockfile.
 // Not a command module itself.
 
-import type { AppLinks } from '@ashlar/core'
+import { type AppLinks, HARNESS_LOCKFILE } from '@ashlar/core'
 import type { AshContext } from './context.ts'
 import { write } from './expected.ts'
 
@@ -21,5 +22,16 @@ export function reportAppLinks(ctx: AshContext, app?: AppLinks): void {
   }
   if (app.added.length + app.removed.length > 0) {
     write(ctx, 'Next: pnpm install, so the app sees the change')
+  }
+}
+
+// The harness lockfile pins what the blocks install for everyone, CI
+// included, so a change to it goes in with the blocks.
+export function reportLockfile(ctx: AshContext, lockChanged: boolean): void {
+  if (lockChanged) {
+    write(
+      ctx,
+      `Commit ${HARNESS_LOCKFILE} with your blocks, so CI installs the same versions`,
+    )
   }
 }

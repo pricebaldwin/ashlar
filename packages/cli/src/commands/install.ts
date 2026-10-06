@@ -12,7 +12,7 @@ import {
 import { buildCommand } from '@stricli/core'
 import type { AshContext } from '../context.ts'
 import { expected, write } from '../expected.ts'
-import { reportAppLinks } from '../harness-output.ts'
+import { reportAppLinks, reportLockfile } from '../harness-output.ts'
 
 interface InstallFlags {
   readonly dev?: boolean
@@ -71,6 +71,7 @@ export const installCommand = buildCommand({
       if (installed.note) write(this, `  ${installed.note}`)
       const {
         installed: harness,
+        lockChanged,
         plan,
         app,
       } = await refreshHarness({
@@ -79,11 +80,13 @@ export const installCommand = buildCommand({
         envs: this.envs,
         registry,
         exec: this.exec,
+        frozen: this.ci,
       })
       if (harness) write(this, 'Installed it in the workspace harness.')
       for (const problem of [...plan.kindProblems, ...plan.problems]) {
         write(this, `  problem: ${problem}`)
       }
+      reportLockfile(this, lockChanged)
       reportAppLinks(this, app)
     })
   },
